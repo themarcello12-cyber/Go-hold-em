@@ -1,0 +1,1723 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Go Hold 'em</title>
+<meta name="theme-color" content="#161006" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="Go Hold 'em" />
+<link rel="manifest" href="manifest.webmanifest" />
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml" />
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script src="firebase-config.js"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600;9..144,700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.3.1/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.3.1/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.24.7/babel.min.js"></script>
+<style>
+  :root { box-sizing: border-box; }
+  html, body { margin: 0; background: #080D0A; }
+  body { padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area-inset-bottom, 0px); }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel" data-presets="react">
+const { useState, useEffect, useRef, useCallback, useMemo } = React;
+
+/* ---- Minimal inline icon set, standing in for lucide-react (24x24, stroke-based) ---- */
+function IconBase({ size = 16, color, strokeWidth = 2, children }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color || "currentColor"}
+      strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round">
+      {children}
+    </svg>
+  );
+}
+function Home(props) {
+  return <IconBase {...props}><path d="M3 11 L12 3 L21 11" /><path d="M5 10 V20 H19 V10" /><path d="M9 20 V14 H15 V20" /></IconBase>;
+}
+function Users(props) {
+  return <IconBase {...props}><circle cx="9" cy="8" r="3.2" /><path d="M2.5 19c0-3.5 2.9-6 6.5-6s6.5 2.5 6.5 6" />
+    <circle cx="17" cy="8.5" r="2.6" /><path d="M14.8 13.3c2.9.3 5.2 2.5 5.2 5.7" /></IconBase>;
+}
+function Lock(props) {
+  return <IconBase {...props}><rect x="4.5" y="11" width="15" height="10" rx="2" /><path d="M7.5 11V7.5a4.5 4.5 0 0 1 9 0V11" /></IconBase>;
+}
+function ShoppingBag(props) {
+  return <IconBase {...props}><path d="M4 8h16l-1.3 12.2a2 2 0 0 1-2 1.8H7.3a2 2 0 0 1-2-1.8L4 8Z" />
+    <path d="M8 8V6a4 4 0 0 1 8 0v2" /></IconBase>;
+}
+function Calendar(props) {
+  return <IconBase {...props}><rect x="3.5" y="5" width="17" height="16" rx="2" /><path d="M3.5 10h17" />
+    <path d="M8 3v4" /><path d="M16 3v4" /></IconBase>;
+}
+function Check(props) {
+  return <IconBase {...props}><path d="M4 12.5 L9.5 18 L20 6" /></IconBase>;
+}
+function Bot(props) {
+  return <IconBase {...props}><rect x="4" y="9" width="16" height="11" rx="2.5" /><path d="M12 9V5" /><circle cx="12" cy="3.5" r="1.3" />
+    <circle cx="8.5" cy="14.5" r="1.3" /><circle cx="15.5" cy="14.5" r="1.3" /><path d="M2.5 13v3" /><path d="M21.5 13v3" /></IconBase>;
+}
+
+/* ============================== CONSTANTS ============================== */
+
+const SUITS = ["♠", "♥", "♦", "♣"];
+const SUIT_COLOR = { "♠": "#EDE6D6", "♣": "#EDE6D6", "♥": "#C2564F", "♦": "#C2564F" };
+const RANKS = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
+const RANK_LABEL = { 11: "J", 12: "Q", 13: "K", 14: "A" };
+const HAND_NAMES = [
+  "High Card", "Pair", "Two Pair", "Three of a Kind", "Straight",
+  "Flush", "Full House", "Four of a Kind", "Straight Flush",
+];
+const START_CHIPS = 1000;
+const SMALL_BLIND = 10;
+const BIG_BLIND = 20;
+const MAX_PLAYERS = 8;
+const POLL_MS = 1400;
+
+function rankLabel(r) { return RANK_LABEL[r] || String(r); }
+function uid() {
+  try { return crypto.randomUUID(); } catch { return "id-" + Math.random().toString(36).slice(2); }
+}
+function randCode() {
+  const letters = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+  let s = "";
+  for (let i = 0; i < 4; i++) s += letters[Math.floor(Math.random() * letters.length)];
+  return s;
+}
+
+/* ============================== CARD / HAND LOGIC ============================== */
+
+function makeDeck() {
+  const deck = [];
+  for (const s of SUITS) for (const r of RANKS) deck.push({ rank: r, suit: s });
+  return deck;
+}
+function shuffle(deck) {
+  const d = [...deck];
+  for (let i = d.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [d[i], d[j]] = [d[j], d[i]];
+  }
+  return d;
+}
+function combinations(arr, k) {
+  const out = [];
+  function helper(start, combo) {
+    if (combo.length === k) { out.push([...combo]); return; }
+    for (let i = start; i < arr.length; i++) { combo.push(arr[i]); helper(i + 1, combo); combo.pop(); }
+  }
+  helper(0, []);
+  return out;
+}
+function evaluate5(cards) {
+  const ranks = cards.map((c) => c.rank).sort((a, b) => b - a);
+  const suits = cards.map((c) => c.suit);
+  const isFlush = suits.every((s) => s === suits[0]);
+  const uniq = [...new Set(ranks)];
+  let isStraight = false, straightHigh = 0;
+  if (uniq.length === 5) {
+    if (uniq[0] - uniq[4] === 4) { isStraight = true; straightHigh = uniq[0]; }
+    else if (uniq.join(",") === "14,5,4,3,2") { isStraight = true; straightHigh = 5; }
+  }
+  const countMap = {};
+  for (const r of ranks) countMap[r] = (countMap[r] || 0) + 1;
+  const counts = Object.entries(countMap)
+    .map(([r, c]) => [Number(r), c])
+    .sort((a, b) => b[1] - a[1] || b[0] - a[0]);
+
+  if (isStraight && isFlush) return [8, straightHigh];
+  if (counts[0][1] === 4) return [7, counts[0][0], counts[1][0]];
+  if (counts[0][1] === 3 && counts[1][1] === 2) return [6, counts[0][0], counts[1][0]];
+  if (isFlush) return [5, ...ranks];
+  if (isStraight) return [4, straightHigh];
+  if (counts[0][1] === 3) return [3, counts[0][0], ...counts.slice(1).map((c) => c[0])];
+  if (counts[0][1] === 2 && counts[1][1] === 2)
+    return [2, Math.max(counts[0][0], counts[1][0]), Math.min(counts[0][0], counts[1][0]), counts[2][0]];
+  if (counts[0][1] === 2) return [1, counts[0][0], ...counts.slice(1).map((c) => c[0])];
+  return [0, ...ranks];
+}
+function compareEval(a, b) {
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const x = a[i] || 0, y = b[i] || 0;
+    if (x !== y) return x - y;
+  }
+  return 0;
+}
+function bestHand(cards) {
+  if (cards.length < 5) return null;
+  const combos = combinations(cards, 5);
+  let best = null;
+  for (const c of combos) {
+    const ev = evaluate5(c);
+    if (!best || compareEval(ev, best) > 0) best = ev;
+  }
+  return best;
+}
+
+/* ============================== GAME ENGINE ============================== */
+
+function nextActiveIndex(players, fromIdx, cond) {
+  const n = players.length;
+  for (let step = 1; step <= n; step++) {
+    const idx = (fromIdx + step) % n;
+    if (cond(players[idx])) return idx;
+  }
+  return null;
+}
+
+function createTable(hostName, buyIn) {
+  const player = newPlayer(hostName, buyIn);
+  return {
+    code: randCode(),
+    players: [player],
+    deck: [],
+    community: [],
+    phase: "waiting",
+    dealerIndex: -1,
+    currentTurn: null,
+    currentBet: 0,
+    minRaise: BIG_BLIND,
+    handNumber: 0,
+    log: [`${hostName} opened the table.`],
+    results: null,
+  };
+}
+function newPlayer(name, chips = START_CHIPS) {
+  return {
+    id: uid(), name, chips, cards: [],
+    folded: false, allIn: false, bet: 0, totalBet: 0,
+    hasActed: false, sittingOut: false,
+  };
+}
+function rebuyPlayer(prev, playerId, amount) {
+  const state = structuredClone(prev);
+  const p = state.players.find((pp) => pp.id === playerId);
+  if (!p || amount <= 0) return state;
+  p.chips += amount; p.sittingOut = false;
+  pushLog(state, `${p.name} rebuys for $${amount}.`);
+  return state;
+}
+function removePlayer(prev, playerId) {
+  const state = structuredClone(prev);
+  const leaving = state.players.find((p) => p.id === playerId);
+  state.players = state.players.filter((p) => p.id !== playerId);
+  if (leaving) pushLog(state, `${leaving.name} left the table.`);
+  if (state.dealerIndex >= state.players.length) state.dealerIndex = -1;
+  if (state.currentTurn === playerId) state.currentTurn = null;
+  return state;
+}
+function pushLog(state, msg) {
+  state.log = [...state.log.slice(-24), msg];
+}
+function potTotal(state) {
+  return state.players.reduce((s, p) => s + p.totalBet, 0);
+}
+
+function startHand(prev) {
+  const state = structuredClone(prev);
+  const eligible = (p) => !p.sittingOut && p.chips > 0;
+  state.players.forEach((p) => {
+    p.sittingOut = p.chips <= 0;
+    p.folded = false; p.allIn = false; p.bet = 0; p.totalBet = 0; p.hasActed = false; p.cards = [];
+  });
+  const activeCount = state.players.filter(eligible).length;
+  if (activeCount < 2) { pushLog(state, "Need at least 2 players with chips to start."); return state; }
+
+  state.deck = shuffle(makeDeck());
+  state.community = [];
+  state.results = null;
+  state.currentBet = 0;
+  state.minRaise = BIG_BLIND;
+
+  let dIdx = state.dealerIndex;
+  if (dIdx < 0 || !eligible(state.players[dIdx])) dIdx = state.players.findIndex(eligible);
+  else dIdx = nextActiveIndex(state.players, dIdx, eligible) ?? dIdx;
+  state.dealerIndex = dIdx;
+
+  // deal 2 cards to each eligible player
+  const order = [];
+  let idx = dIdx;
+  for (let i = 0; i < state.players.length; i++) {
+    idx = i === 0 ? dIdx : nextActiveIndex(state.players, idx, eligible);
+    if (idx === null) break;
+    order.push(idx);
+  }
+  for (const i of order) { state.players[i].cards = [state.deck.pop(), state.deck.pop()]; }
+
+  let sbIdx, bbIdx;
+  if (activeCount === 2) {
+    sbIdx = dIdx;
+    bbIdx = nextActiveIndex(state.players, sbIdx, eligible);
+  } else {
+    sbIdx = nextActiveIndex(state.players, dIdx, eligible);
+    bbIdx = nextActiveIndex(state.players, sbIdx, eligible);
+  }
+  postBlind(state.players[sbIdx], SMALL_BLIND);
+  postBlind(state.players[bbIdx], BIG_BLIND);
+  state.currentBet = Math.max(state.players[sbIdx].bet, state.players[bbIdx].bet);
+
+  const firstToAct = activeCount === 2
+    ? sbIdx
+    : nextActiveIndex(state.players, bbIdx, (p) => eligible(p) && !p.allIn);
+  state.currentTurn = state.players[firstToAct ?? sbIdx].id;
+
+  state.phase = "preflop";
+  state.handNumber += 1;
+  pushLog(state, `— Hand ${state.handNumber} — ${state.players[sbIdx].name} posts SB, ${state.players[bbIdx].name} posts BB`);
+  return state;
+}
+function postBlind(player, amount) {
+  const amt = Math.min(amount, player.chips);
+  player.chips -= amt; player.bet += amt; player.totalBet += amt;
+  if (player.chips === 0) player.allIn = true;
+}
+
+function canAct(p) { return !p.folded && !p.allIn && !p.sittingOut && p.chips > 0; }
+function stillIn(p) { return !p.folded && !p.sittingOut; }
+
+function applyAction(prev, playerId, action, amount) {
+  const state = structuredClone(prev);
+  if (state.currentTurn !== playerId) return state;
+  const pIdx = state.players.findIndex((p) => p.id === playerId);
+  const player = state.players[pIdx];
+
+  if (action === "fold") {
+    player.folded = true;
+    pushLog(state, `${player.name} folds.`);
+  } else if (action === "check") {
+    if (player.bet !== state.currentBet) return state;
+    pushLog(state, `${player.name} checks.`);
+  } else if (action === "call") {
+    const callAmt = Math.min(state.currentBet - player.bet, player.chips);
+    player.chips -= callAmt; player.bet += callAmt; player.totalBet += callAmt;
+    if (player.chips === 0) player.allIn = true;
+    pushLog(state, `${player.name} calls $${callAmt}.`);
+  } else if (action === "bet" || action === "raise") {
+    let raiseTo = Math.max(amount, state.currentBet + 1);
+    raiseTo = Math.min(raiseTo, player.bet + player.chips);
+    const delta = raiseTo - player.bet;
+    const isRaiseAboveMin = raiseTo - state.currentBet >= state.minRaise;
+    if (isRaiseAboveMin) state.minRaise = raiseTo - state.currentBet;
+    player.chips -= delta; player.bet = raiseTo; player.totalBet += delta;
+    if (player.chips === 0) player.allIn = true;
+    state.currentBet = raiseTo;
+    state.players.forEach((p) => { if (p.id !== playerId && canAct(p)) p.hasActed = false; });
+    pushLog(state, `${player.name} ${action === "bet" ? "bets" : "raises to"} $${raiseTo}.`);
+  } else if (action === "allin") {
+    const raiseTo = player.bet + player.chips;
+    const delta = player.chips;
+    if (raiseTo > state.currentBet) {
+      const isRaiseAboveMin = raiseTo - state.currentBet >= state.minRaise;
+      if (isRaiseAboveMin) state.minRaise = raiseTo - state.currentBet;
+      state.currentBet = raiseTo;
+      state.players.forEach((p) => { if (p.id !== playerId && canAct(p)) p.hasActed = false; });
+    }
+    player.chips -= delta; player.bet = raiseTo; player.totalBet += delta; player.allIn = true;
+    pushLog(state, `${player.name} is all in ($${raiseTo}).`);
+  }
+  player.hasActed = true;
+
+  const inHand = state.players.filter(stillIn);
+  if (inHand.length === 1) {
+    return finishHandBySingleWinner(state, inHand[0].id);
+  }
+
+  const roundDone = inHand.every((p) => p.allIn || (p.hasActed && p.bet === state.currentBet));
+  if (roundDone) {
+    return advancePhase(state);
+  }
+  const next = nextActiveIndex(state.players, pIdx, (p) => canAct(p));
+  state.currentTurn = next === null ? null : state.players[next].id;
+  return state;
+}
+
+function finishHandBySingleWinner(state, winnerId) {
+  const winner = state.players.find((p) => p.id === winnerId);
+  const amount = potTotal(state);
+  winner.chips += amount;
+  state.players.forEach((p) => { p.totalBet = 0; });
+  state.phase = "showdown";
+  state.currentTurn = null;
+  state.results = { winners: [{ id: winner.id, name: winner.name, amount, hand: null }], boardRevealed: false };
+  pushLog(state, `${winner.name} wins $${amount} (all others folded).`);
+  return state;
+}
+
+function advancePhase(state) {
+  state.players.forEach((p) => { p.bet = 0; p.hasActed = false; });
+  state.currentBet = 0;
+  state.minRaise = BIG_BLIND;
+
+  if (state.phase === "preflop") { state.deck.pop(); state.community.push(state.deck.pop(), state.deck.pop(), state.deck.pop()); state.phase = "flop"; pushLog(state, "— Flop —"); }
+  else if (state.phase === "flop") { state.deck.pop(); state.community.push(state.deck.pop()); state.phase = "turn"; pushLog(state, "— Turn —"); }
+  else if (state.phase === "turn") { state.deck.pop(); state.community.push(state.deck.pop()); state.phase = "river"; pushLog(state, "— River —"); }
+  else if (state.phase === "river") { return runShowdown(state); }
+
+  const stillCanAct = state.players.filter(canAct);
+  if (stillCanAct.length <= 1) {
+    // everyone else all-in; auto run remaining streets
+    return advancePhase(state);
+  }
+  const dIdx = state.dealerIndex;
+  const first = nextActiveIndex(state.players, dIdx, (p) => canAct(p));
+  state.currentTurn = first === null ? null : state.players[first].id;
+  return state;
+}
+
+function runShowdown(state) {
+  const contenders = state.players.filter(stillIn);
+  const evals = {};
+  for (const p of contenders) evals[p.id] = bestHand([...p.cards, ...state.community]);
+
+  // side pots
+  let remaining = state.players
+    .filter((p) => p.totalBet > 0)
+    .map((p) => ({ id: p.id, total: p.totalBet, folded: p.folded }));
+  const pots = [];
+  while (remaining.some((p) => p.total > 0)) {
+    const min = Math.min(...remaining.filter((p) => p.total > 0).map((p) => p.total));
+    const layer = remaining.filter((p) => p.total > 0);
+    const amount = min * layer.length;
+    const eligible = layer.filter((p) => !p.folded).map((p) => p.id);
+    pots.push({ amount, eligible });
+    remaining.forEach((p) => { if (p.total > 0) p.total -= min; });
+  }
+
+  const winners = [];
+  for (const pot of pots) {
+    if (pot.eligible.length === 0) continue;
+    let best = null, potWinners = [];
+    for (const id of pot.eligible) {
+      const ev = evals[id];
+      if (!best || compareEval(ev, best) > 0) { best = ev; potWinners = [id]; }
+      else if (compareEval(ev, best) === 0) potWinners.push(id);
+    }
+    const share = Math.floor(pot.amount / potWinners.length);
+    let remainder = pot.amount - share * potWinners.length;
+    potWinners.forEach((id) => {
+      const p = state.players.find((pp) => pp.id === id);
+      let amt = share;
+      if (remainder > 0) { amt += 1; remainder -= 1; }
+      p.chips += amt;
+      winners.push({ id, name: p.name, amount: amt, hand: HAND_NAMES[evals[id][0]] });
+    });
+  }
+  state.players.forEach((p) => { p.totalBet = 0; });
+  state.phase = "showdown";
+  state.currentTurn = null;
+  state.results = { winners, boardRevealed: true };
+  const summary = winners.map((w) => `${w.name} wins $${w.amount} (${w.hand})`).join(", ");
+  pushLog(state, summary || "Hand complete.");
+  return state;
+}
+
+/* ============================== BOT PLAYERS ============================== */
+
+const BOT_NAMES = ["Ace", "Rook", "Nova", "Duke", "Scout", "Vegas", "Rex", "Minx"];
+function newBotPlayer(name, chips) {
+  return { ...newPlayer(name, chips), isBot: true };
+}
+function rebuyBots(prev) {
+  const state = structuredClone(prev);
+  if (!state.isBotTable) return state;
+  state.players.forEach((p) => {
+    if (p.isBot && p.chips <= 0) { p.chips = state.botStake || 1000; p.sittingOut = false; }
+  });
+  return state;
+}
+function botPreflopStrength(cards) {
+  const [a, b] = cards;
+  const high = Math.max(a.rank, b.rank), low = Math.min(a.rank, b.rank);
+  let score = (high + low) / 28;
+  if (a.rank === b.rank) score += 0.35;
+  if (a.suit === b.suit) score += 0.08;
+  if (high - low <= 2) score += 0.05;
+  return Math.min(1, score);
+}
+function botPostflopStrength(cards, community) {
+  const ev = bestHand([...cards, ...community]);
+  if (!ev) return botPreflopStrength(cards);
+  return Math.min(1, 0.12 + ev[0] * 0.11);
+}
+function botDecision(state, player) {
+  const strength = state.community.length >= 3
+    ? botPostflopStrength(player.cards, state.community)
+    : botPreflopStrength(player.cards);
+  const toCall = state.currentBet - player.bet;
+  const pot = potTotal(state);
+  const potOdds = toCall > 0 ? toCall / (pot + toCall || 1) : 0;
+  const bluff = Math.random() * 0.22;
+  const effective = strength + bluff - potOdds * 0.5;
+
+  if (toCall <= 0) {
+    if (strength > 0.6 && Math.random() < 0.55) {
+      const amt = state.currentBet + Math.max(state.minRaise, Math.round((pot || BIG_BLIND) * (0.4 + Math.random() * 0.5)));
+      return ["bet", amt];
+    }
+    return ["check", 0];
+  }
+  if (toCall >= player.chips) {
+    return effective > 0.3 ? ["allin", 0] : (Math.random() < 0.12 ? ["allin", 0] : ["fold", 0]);
+  }
+  if (effective < 0.12) {
+    const cheap = toCall <= Math.max(BIG_BLIND, Math.round(player.chips * 0.04));
+    return cheap && Math.random() < 0.3 ? ["call", 0] : ["fold", 0];
+  }
+  if (effective > 0.72 && Math.random() < 0.45) {
+    const amt = state.currentBet + Math.max(state.minRaise, Math.round((pot + toCall) * 0.55));
+    return ["raise", amt];
+  }
+  return ["call", 0];
+}
+
+/* ============================== CLOUD BACKEND ==============================
+   Tables, the lobby and presence live in Firebase Firestore; every player's
+   bank (chips/xp/quests) lives in a doc only that player can write. Players
+   sign in anonymously (no account needed). If Firebase isn't configured, we
+   fall back to an in-memory store so the app still runs without crashing. */
+
+const clean = (v) => JSON.parse(JSON.stringify(v)); // Firestore rejects undefined
+function makeDbBackend(fs) {
+  return {
+    kind: "db",
+    async getDoc(path) {
+      try { const snap = await fs.doc(path).get(); return snap.exists ? snap.data() : null; }
+      catch (e) { console.warn("getDoc failed", path, e); return null; }
+    },
+    async setDoc(path, value) {
+      try { await fs.doc(path).set(clean(value)); return true; }
+      catch (e) { console.warn("setDoc failed", path, e); return false; }
+    },
+  };
+}
+function makeMemoryBackend() {
+  const store = new Map();
+  return {
+    kind: "memory",
+    async getDoc(path) { return store.has(path) ? store.get(path) : null; },
+    async setDoc(path, value) { store.set(path, value); return true; },
+  };
+}
+
+async function loadTable(backend, code) {
+  return (await backend.getDoc(`tables/${code}`)) || null;
+}
+async function saveTable(backend, state) {
+  await backend.setDoc(`tables/${state.code}`, state);
+}
+
+const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+async function loadProfile(backend, uid) {
+  return (await backend.getDoc(`data/users/${uid}/profile`)) || null;
+}
+async function saveProfile(backend, uid, profile) {
+  await backend.setDoc(`data/users/${uid}/profile`, profile);
+}
+function applyWeeklyBonus(profile) {
+  const now = Date.now();
+  const last = profile.lastWeeklyClaim ? new Date(profile.lastWeeklyClaim).getTime() : 0;
+  const needsQuests = !profile.quests || profile.quests.length === 0;
+  if (now - last >= WEEK_MS || needsQuests) {
+    return {
+      ...profile,
+      chips: now - last >= WEEK_MS ? profile.chips + 2000 : profile.chips,
+      lastWeeklyClaim: new Date(now).toISOString(),
+      bonusJustClaimed: now - last >= WEEK_MS,
+      weekly: { handsPlayed: 0, wins: 0, bestStreak: 0 },
+      quests: pickWeeklyQuests(),
+    };
+  }
+  return { ...profile, bonusJustClaimed: false, weekly: profile.weekly || { handsPlayed: 0, wins: 0, bestStreak: 0 } };
+}
+
+/* ---- Levels & XP ---- */
+function levelFromXp(xp) {
+  let level = 1, remaining = xp, need = 300;
+  while (remaining >= need) { remaining -= need; level++; need = 300 + (level - 1) * 150; }
+  return { level, xpIntoLevel: remaining, xpForNext: need };
+}
+function addXp(profile, amount) {
+  const newXp = (profile.xp || 0) + amount;
+  const prevLevel = levelFromXp(profile.xp || 0).level;
+  const newLevel = levelFromXp(newXp).level;
+  return { ...profile, xp: newXp, level: newLevel, leveledUp: newLevel > prevLevel };
+}
+
+/* ---- Weekly quests ---- */
+const QUEST_POOL = [
+  { id: "win2", desc: "Win 2 hands", metric: "wins", target: 2, reward: 800 },
+  { id: "win3", desc: "Win 3 hands", metric: "wins", target: 3, reward: 1200 },
+  { id: "win5", desc: "Win 5 hands", metric: "wins", target: 5, reward: 2000 },
+  { id: "streak2", desc: "Reach a 2-hand win streak", metric: "bestStreak", target: 2, reward: 1000 },
+  { id: "streak3", desc: "Reach a 3-hand win streak", metric: "bestStreak", target: 3, reward: 1600 },
+  { id: "streak4", desc: "Reach a 4-hand win streak", metric: "bestStreak", target: 4, reward: 2400 },
+  { id: "play5", desc: "Play 5 hands", metric: "handsPlayed", target: 5, reward: 600 },
+  { id: "play10", desc: "Play 10 hands", metric: "handsPlayed", target: 10, reward: 1200 },
+  { id: "play20", desc: "Play 20 hands", metric: "handsPlayed", target: 20, reward: 2200 },
+];
+function pickWeeklyQuests() {
+  const shuffled = [...QUEST_POOL].sort(() => Math.random() - 0.5);
+  return shuffled.slice(0, 3).map((q) => ({ ...q, done: false }));
+}
+function refreshQuestProgress(profile) {
+  const weekly = profile.weekly || { handsPlayed: 0, wins: 0, bestStreak: 0 };
+  let gained = 0;
+  const quests = (profile.quests || []).map((q) => {
+    const progress = Math.min(weekly[q.metric] || 0, q.target);
+    const justDone = !q.done && progress >= q.target;
+    if (justDone) gained += q.reward;
+    return { ...q, progress, done: q.done || progress >= q.target };
+  });
+  return { ...profile, quests, chips: profile.chips + gained, questRewardToast: gained > 0 ? gained : 0 };
+}
+
+/* ---- Daily login streak (resets to Day 1 if a calendar day is missed) ---- */
+const DAILY_REWARDS = [200, 300, 400, 600, 800, 1000, 2000];
+function dateStr(d) { return d.toISOString().slice(0, 10); }
+function applyDailyLogin(profile) {
+  const today = dateStr(new Date());
+  if (profile.lastDailyDate === today) return { ...profile, dailyJustClaimed: false };
+  const yesterday = dateStr(new Date(Date.now() - 86400000));
+  const continuing = profile.lastDailyDate === yesterday;
+  const nextDay = continuing ? (profile.dailyStreakDay % 7) + 1 : 1;
+  const reward = DAILY_REWARDS[nextDay - 1];
+  return {
+    ...profile, chips: profile.chips + reward, lastDailyDate: today,
+    dailyStreakDay: nextDay, dailyJustClaimed: true, dailyRewardAmount: reward,
+  };
+}
+const CHIP_PACKAGES = [
+  { amount: 1000, price: "$0.99" },
+  { amount: 3000, price: "$1.99" },
+  { amount: 7500, price: "$3.99" },
+  { amount: 20000, price: "$7.99" },
+  { amount: 50000, price: "$14.99" },
+  { amount: 150000, price: "$29.99" },
+];
+
+/* ---- Cosmetics: table felts & chip designs (buyable with $ or chips; $ is the cheaper route) ---- */
+const TABLE_TEXTURES = [
+  { id: "classic", name: "Classic Emerald", g: ["#16332A", "#102019", "#0A150F"], priceMoney: 0, priceChips: 0 },
+  { id: "midnight", name: "Midnight Blue", g: ["#16283A", "#0F1C29", "#0A131C"], priceMoney: "$1.99", priceChips: 3000 },
+  { id: "crimson", name: "Crimson Velvet", g: ["#3A1620", "#290F17", "#1C0A10"], priceMoney: "$1.99", priceChips: 3000 },
+  { id: "ocean", name: "Ocean Teal", g: ["#123638", "#0C2628", "#08191A"], priceMoney: "$1.99", priceChips: 3000 },
+  { id: "charcoal", name: "Charcoal Steel", g: ["#2B2E33", "#1D2024", "#131518"], priceMoney: "$1.99", priceChips: 3000 },
+  { id: "royal", name: "Royal Purple", g: ["#2D1C3E", "#20142C", "#150D1D"], priceMoney: "$2.99", priceChips: 6000 },
+  { id: "amber", name: "Sunset Amber", g: ["#3D2A13", "#2A1C0C", "#1C1208"], priceMoney: "$2.99", priceChips: 6000 },
+  { id: "wine", name: "Aged Wine", g: ["#331521", "#241017", "#180A0F"], priceMoney: "$2.99", priceChips: 6000 },
+  { id: "onyxtable", name: "Onyx Black", g: ["#1A1A1D", "#111113", "#0A0A0B"], priceMoney: "$2.99", priceChips: 6000 },
+  { id: "frost", name: "Arctic Frost", g: ["#1C3038", "#132227", "#0C1619"], priceMoney: "$2.99", priceChips: 6000 },
+  { id: "gilded", name: "Gilded Felt", g: ["#3A331A", "#282210", "#1A1609"], priceMoney: "$4.99", priceChips: 12000 },
+];
+function tableFelt(id) {
+  const t = TABLE_TEXTURES.find((x) => x.id === id) || TABLE_TEXTURES[0];
+  return `radial-gradient(ellipse at 50% 40%, ${t.g[0]} 0%, ${t.g[1]} 65%, ${t.g[2]} 100%)`;
+}
+
+const CHIP_TEXTURES = [
+  { id: "classic", name: "Classic Gold", color: "#D4B36C", priceMoney: 0, priceChips: 0 },
+  { id: "ruby", name: "Ruby Red", color: "#C2564F", priceMoney: "$1.99", priceChips: 3000 },
+  { id: "sapphire", name: "Sapphire Blue", color: "#4E7FC2", priceMoney: "$1.99", priceChips: 3000 },
+  { id: "emerald", name: "Emerald Green", color: "#4FA97B", priceMoney: "$1.99", priceChips: 3000 },
+  { id: "silver", name: "Silver Steel", color: "#B8BEC4", priceMoney: "$1.99", priceChips: 3000 },
+  { id: "amethyst", name: "Amethyst Purple", color: "#9A6FC2", priceMoney: "$2.99", priceChips: 6000 },
+  { id: "rosegold", name: "Rose Gold", color: "#D8A398", priceMoney: "$2.99", priceChips: 6000 },
+  { id: "onyxchip", name: "Onyx Black", color: "#4A4A4E", priceMoney: "$2.99", priceChips: 6000 },
+  { id: "cyan", name: "Neon Cyan", color: "#57D6C9", priceMoney: "$2.99", priceChips: 6000 },
+  { id: "candy", name: "Candy Pink", color: "#E080A6", priceMoney: "$2.99", priceChips: 6000 },
+  { id: "obsidian", name: "Obsidian Prestige", color: "#8A7BC7", priceMoney: "$4.99", priceChips: 12000 },
+];
+function chipColorFor(id) {
+  return (CHIP_TEXTURES.find((x) => x.id === id) || CHIP_TEXTURES[0]).color;
+}
+
+/* ---- Presence ("Online" tab) ---- */
+const PRESENCE_TTL_MS = 60 * 1000;
+async function heartbeat(backend, myId, name) {
+  try {
+    const map = (await backend.getDoc("presence/index")) || {};
+    map[myId] = { name, lastSeen: Date.now() };
+    for (const id of Object.keys(map)) {
+      if (Date.now() - map[id].lastSeen > PRESENCE_TTL_MS) delete map[id];
+    }
+    await backend.setDoc("presence/index", map);
+    return map;
+  } catch { return {}; }
+}
+async function loadPresence(backend) {
+  try {
+    const map = (await backend.getDoc("presence/index")) || {};
+    return Object.entries(map)
+      .filter(([, v]) => Date.now() - v.lastSeen <= PRESENCE_TTL_MS)
+      .map(([id, v]) => ({ id, name: v.name }));
+  } catch { return []; }
+}
+
+/* ---- Public table index ---- */
+async function registerPublicTable(backend, code, hostName, stake, hostLevel) {
+  try {
+    const doc = (await backend.getDoc("lobby/index")) || {};
+    const list = Array.isArray(doc.tables) ? doc.tables : [];
+    const filtered = list.filter((t) => t.code !== code && Date.now() - t.createdAt < 6 * 60 * 60 * 1000);
+    filtered.push({ code, hostName, stake, hostLevel: hostLevel || 1, createdAt: Date.now() });
+    await backend.setDoc("lobby/index", { tables: filtered });
+  } catch {}
+}
+async function loadPublicTables(backend) {
+  try {
+    const doc = (await backend.getDoc("lobby/index")) || {};
+    const list = Array.isArray(doc.tables) ? doc.tables : [];
+    const withState = await Promise.all(
+      list.map(async (t) => ({ ...t, table: await loadTable(backend, t.code) }))
+    );
+    return withState.filter((t) => t.table && ["waiting", "showdown"].includes(t.table.phase) && t.table.players.length < MAX_PLAYERS);
+  } catch { return []; }
+}
+
+/* ============================== UI ============================== */
+
+const COLORS = {
+  bg: "#161006",
+  felt: "radial-gradient(ellipse at 50% 40%, #3D2C12 0%, #2A1F0C 65%, #1C1509 100%)",
+  rail: "linear-gradient(180deg, #7A5738 0%, #5C4128 55%, #4A3420 100%)",
+  railInner: "#3A2A18",
+  gold: "#C9A860",
+  goldDim: "#9C8759",
+  accent: "#4FA97B",
+  cream: "#EDE6D6",
+  ink: "#1B160F",
+  red: "#C2564F",
+  muted: "#B8A98A",
+  panel: "#241A0C",
+  panelBorder: "#4A6B58",
+};
+
+function FontStyles() {
+  return (
+    <style>{`
+      * { box-sizing: border-box; }
+      .pk-root { font-family: 'Inter', sans-serif; color: ${COLORS.cream}; }
+      .pk-display { font-family: 'Fraunces', serif; }
+      .pk-shell {
+        position: relative;
+        overflow: hidden;
+        background-color: #161006;
+        background-image:
+          radial-gradient(ellipse 750px 420px at 50% -8%, rgba(180,140,60,0.28), transparent 62%),
+          radial-gradient(ellipse 640px 480px at 12% 105%, rgba(180,140,60,0.30), transparent 60%),
+          radial-gradient(ellipse 500px 360px at 88% 100%, rgba(79,169,123,0.16), transparent 60%),
+          linear-gradient(180deg, #1C1408 0%, #170F06 55%, #110B04 100%);
+      }
+      .pk-shell::after {
+        content: "";
+        position: absolute; inset: 0; pointer-events: none;
+        background-image: repeating-linear-gradient(135deg, rgba(180,140,60,0.02) 0px, rgba(180,140,60,0.02) 1px, transparent 1px, transparent 7px);
+      }
+      .pk-shell > * { position: relative; z-index: 1; }
+      .pk-panel {
+        background: rgba(36,26,12,0.80);
+        border: 1px solid rgba(79,169,123,0.30);
+        border-radius: 10px;
+        backdrop-filter: blur(2px);
+      }
+      .pk-row {
+        display: flex; align-items: center; justify-content: space-between;
+        background: rgba(79,169,123,0.06); border: 1px solid rgba(79,169,123,0.16);
+        border-radius: 10px; padding: 10px 12px;
+        transition: background .12s ease;
+      }
+      .pk-btn {
+        font-family: 'Inter', sans-serif; font-weight: 600; border: none; cursor: pointer;
+        border-radius: 8px; transition: transform .08s ease, filter .12s ease, opacity .12s ease;
+      }
+      .pk-btn:active { transform: scale(0.97); }
+      .pk-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+      .pk-card {
+        background: ${COLORS.cream}; border-radius: 6px; display: flex; flex-direction: column;
+        align-items: center; justify-content: center; box-shadow: 0 2px 6px rgba(0,0,0,0.4);
+        border: 1px solid rgba(0,0,0,0.15);
+      }
+      .pk-card-back {
+        background: repeating-linear-gradient(45deg, #6B2E2E, #6B2E2E 4px, #7A3838 4px, #7A3838 8px);
+        border-radius: 6px; border: 1px solid rgba(0,0,0,0.3); box-shadow: 0 2px 6px rgba(0,0,0,0.4);
+      }
+      .pk-scroll::-webkit-scrollbar { width: 6px; }
+      .pk-scroll::-webkit-scrollbar-thumb { background: ${COLORS.accentDim}; border-radius: 3px; }
+      input[type=range] { accent-color: ${COLORS.accent}; }
+      @keyframes pk-page-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+      .pk-page { animation: pk-page-in .22s ease; }
+    `}</style>
+  );
+}
+
+function Card({ card, hidden, size = "md" }) {
+  const dims = size === "xs" ? { w: 23, h: 32, fs: 11 } : size === "sm" ? { w: 30, h: 42, fs: 14 } : size === "lg" ? { w: 52, h: 74, fs: 24 } : { w: 40, h: 56, fs: 18 };
+  if (hidden || !card) {
+    return <div className="pk-card-back" style={{ width: dims.w, height: dims.h }} />;
+  }
+  return (
+    <div className="pk-card" style={{ width: dims.w, height: dims.h }}>
+      <div style={{ fontSize: dims.fs, fontWeight: 700, color: SUIT_COLOR[card.suit] === COLORS.cream ? COLORS.ink : COLORS.red, lineHeight: 1 }}>
+        {rankLabel(card.rank)}
+      </div>
+      <div style={{ fontSize: dims.fs * 0.9, color: SUIT_COLOR[card.suit] === COLORS.cream ? COLORS.ink : COLORS.red, lineHeight: 1 }}>
+        {card.suit}
+      </div>
+    </div>
+  );
+}
+
+function ChipIcon({ color = COLORS.accent, size = 15 }) {
+  return (
+    <div style={{
+      width: size, height: size, borderRadius: "50%", flexShrink: 0, position: "relative",
+      background: `repeating-conic-gradient(${color} 0deg 18deg, ${COLORS.cream} 18deg 23deg)`,
+      boxShadow: `0 1px 2px rgba(0,0,0,0.5)`,
+    }}>
+      <div style={{
+        position: "absolute", inset: size * 0.22, borderRadius: "50%",
+        background: COLORS.ink, boxShadow: `inset 0 0 0 1px ${color}`,
+      }} />
+    </div>
+  );
+}
+
+function Chip({ amount, color }) {
+  if (!amount) return null;
+  return (
+    <div style={{
+      display: "flex", alignItems: "center", gap: 6, background: "rgba(0,0,0,0.35)",
+      border: `1px solid ${COLORS.accent}`, borderRadius: 20, padding: "3px 10px", fontSize: 13, fontWeight: 600,
+    }}>
+      <ChipIcon color={color} size={14} />
+      {amount}
+    </div>
+  );
+}
+
+function LogoMark({ size = 26 }) {
+  const w = size, h = size * 1.32;
+  return (
+    <div style={{ position: "relative", width: w + 6, height: h, flexShrink: 0 }}>
+      <div style={{
+        position: "absolute", left: 4, top: 2, width: w, height: h, borderRadius: w * 0.16,
+        background: COLORS.cream, border: "1px solid rgba(0,0,0,0.25)", boxShadow: "0 2px 5px rgba(0,0,0,0.45)",
+        transform: "rotate(8deg)",
+      }} />
+      <div style={{
+        position: "absolute", left: 0, top: 0, width: w, height: h, borderRadius: w * 0.16,
+        background: COLORS.cream, border: "1px solid rgba(0,0,0,0.25)", boxShadow: "0 2px 5px rgba(0,0,0,0.45)",
+        transform: "rotate(-8deg)", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
+      }}>
+        <div style={{ fontSize: w * 0.42, fontWeight: 800, color: COLORS.ink, lineHeight: 1 }}>A</div>
+        <div style={{ fontSize: w * 0.38, color: COLORS.red, lineHeight: 1 }}>♠</div>
+      </div>
+    </div>
+  );
+}
+
+function seatPositions(n) {
+  // returns {top,left} percentages around an ellipse hugging the rail, seat 0 at bottom-center (you).
+  // Radii are pushed close to the edge so seats stay clear of the centre, where the community cards live.
+  const xR = 45, yR = n >= 6 ? 45 : 42;
+  const positions = [];
+  for (let i = 0; i < n; i++) {
+    const angle = (Math.PI / 2) + (i * (2 * Math.PI / n));
+    const x = 50 + xR * Math.cos(angle);
+    const y = 50 + yR * Math.sin(angle);
+    positions.push({ left: `${x}%`, top: `${y}%` });
+  }
+  return positions;
+}
+
+function PlayerPod({ player, isMe, isTurn, isDealer, pos, showdown, chipColor, compact }) {
+  const width = compact ? 70 : 92;
+  const cardSize = compact ? "xs" : "sm";
+  return (
+    <div style={{
+      position: "absolute", left: pos.left, top: pos.top, transform: "translate(-50%, -50%)",
+      display: "flex", flexDirection: "column", alignItems: "center", gap: compact ? 2 : 4, width, zIndex: 1,
+      opacity: player.folded ? 0.4 : player.sittingOut ? 0.3 : 1,
+    }}>
+      <div style={{ display: "flex", gap: 3 }}>
+        <Card card={player.cards[0]} hidden={!isMe && !showdown} size={cardSize} />
+        <Card card={player.cards[1]} hidden={!isMe && !showdown} size={cardSize} />
+      </div>
+      <div style={{
+        background: COLORS.panel, border: `1.5px solid ${isTurn ? COLORS.accent : COLORS.panelBorder}`,
+        borderRadius: 8, padding: compact ? "2px 5px" : "4px 8px", textAlign: "center", width: "100%",
+        boxShadow: isTurn ? `0 0 10px ${COLORS.accent}55` : "none",
+      }}>
+        <div style={{ fontSize: compact ? 10 : 12, fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", display: "flex", alignItems: "center", justifyContent: "center", gap: 3 }}>
+          {isDealer && <span style={{ background: COLORS.accent, color: COLORS.ink, borderRadius: "50%", width: 13, height: 13, fontSize: 8, display: "inline-flex", alignItems: "center", justifyContent: "center", fontWeight: 800, flexShrink: 0 }}>D</span>}
+          {player.name}
+          {player.isBot && <span style={{ fontSize: 7.5, color: COLORS.muted, border: `1px solid ${COLORS.panelBorder}`, borderRadius: 4, padding: "1px 3px", fontWeight: 700, flexShrink: 0 }}>BOT</span>}
+        </div>
+        <div style={{ fontSize: compact ? 9.5 : 11, color: COLORS.muted }}>
+          {player.sittingOut ? "out" : player.allIn ? "all in" : `$${player.chips}`}
+        </div>
+      </div>
+      {player.bet > 0 && <Chip amount={player.bet} color={chipColor} />}
+    </div>
+  );
+}
+
+/* ============================== ACCOUNT / STORE UI ============================== */
+
+function NameGate({ onCreated, suggestedName, localOnly }) {
+  const [name, setName] = useState(suggestedName || "");
+  const [err, setErr] = useState("");
+  useEffect(() => { if (suggestedName && !name) setName(suggestedName); }, [suggestedName]); // eslint-disable-line
+  function submit() {
+    if (!name.trim()) { setErr("Enter a display name."); return; }
+    const profile = {
+      name: name.trim(), chips: 2000, lastWeeklyClaim: new Date().toISOString(),
+      wins: 0, streak: 0, bestStreak: 0, xp: 0, level: 1,
+      weekly: { handsPlayed: 0, wins: 0, bestStreak: 0 }, quests: pickWeeklyQuests(),
+      dailyStreakDay: 1, lastDailyDate: dateStr(new Date()),
+      ownedTableTextures: ["classic"], ownedChipTextures: ["classic"],
+      selectedTableTexture: "classic", selectedChipTexture: "classic",
+    };
+    onCreated(profile);
+  }
+  const FEATURES = [
+    "Real tables with friends, or open ones anyone can join — across any device",
+    "Weekly quests, levels, and a daily streak that pays out chips",
+    "Unlockable table felts and chip designs",
+  ];
+  return (
+    <div className="pk-root pk-shell" style={{ minHeight: 560, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: 24, borderRadius: 14 }}>
+      <FontStyles />
+      <LogoMark size={40} />
+      <div className="pk-display" style={{ fontSize: 28, fontWeight: 700, color: COLORS.accent, margin: "10px 0 4px" }}>Go Hold 'em</div>
+      <div style={{ fontSize: 13, color: COLORS.muted, marginBottom: 18, textAlign: "center", maxWidth: 280 }}>
+        Pick a display name to get 2,000 starter chips, plus 2,000 free every week.
+      </div>
+
+      <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 20, width: 280 }}>
+        {FEATURES.map((f, i) => (
+          <div key={i} style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
+            <div style={{ width: 16, height: 16, borderRadius: "50%", background: "rgba(212,169,97,0.16)", border: `1px solid ${COLORS.accent}`, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0, marginTop: 1 }}>
+              <Check size={10} color={COLORS.accent} />
+            </div>
+            <div style={{ fontSize: 12, color: COLORS.muted, lineHeight: 1.4 }}>{f}</div>
+          </div>
+        ))}
+      </div>
+
+      <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Display name"
+        onKeyDown={(e) => e.key === "Enter" && submit()}
+        style={{ width: 260, padding: "10px 12px", borderRadius: 6, border: `1px solid ${COLORS.panelBorder}`, background: COLORS.panel, color: COLORS.cream, marginBottom: 16, fontSize: 15 }} />
+      <button className="pk-btn" onClick={submit} style={{ width: 260, padding: "12px 0", background: COLORS.accent, color: COLORS.ink, fontSize: 15 }}>
+        Continue
+      </button>
+      {err && <div style={{ color: COLORS.red, fontSize: 13, marginTop: 14 }}>{err}</div>}
+      {localOnly && <div style={{ color: COLORS.red, fontSize: 12, marginTop: 14, maxWidth: 260, textAlign: "center" }}>Firebase isn't connected yet (see README step 3), so multiplayer won't sync.</div>}
+      <div style={{ fontSize: 10.5, color: COLORS.muted, marginTop: 22, maxWidth: 260, textAlign: "center", lineHeight: 1.5 }}>
+        Chips are for play only and can't be redeemed for cash. Your chips and progress are saved to this device's profile.
+      </div>
+    </div>
+  );
+}
+
+/* ============================== MAIN APP ============================== */
+
+function PokerApp() {
+  const [cloud, setCloud] = useState({ ready: false, db: null, userApi: null, uid: null });
+  const [fallbackId] = useState(() => uid());
+  const myId = cloud.uid || fallbackId;
+  const backend = useMemo(
+    () => (cloud.db ? makeDbBackend(cloud.db) : makeMemoryBackend()),
+    [cloud.db]
+  );
+  const [suggestedName, setSuggestedName] = useState("");
+  const [profile, setProfile] = useState(null);
+  const [profileLoading, setProfileLoading] = useState(true);
+  const [bonusToast, setBonusToast] = useState(false);
+  const [questToast, setQuestToast] = useState(0);
+  const [dailyToast, setDailyToast] = useState(null);
+  const [showDailyCalendar, setShowDailyCalendar] = useState(false);
+  const [codeInput, setCodeInput] = useState("");
+  const [buyIn, setBuyIn] = useState(1000);
+  const [makePublic, setMakePublic] = useState(true);
+  const [botCount, setBotCount] = useState(3);
+  const [view, setView] = useState("landing"); // landing | table
+  const [tab, setTab] = useState("home"); // home | online | public | shop
+  const [onlineList, setOnlineList] = useState([]);
+  const [publicTables, setPublicTables] = useState([]);
+  const [publicLoading, setPublicLoading] = useState(false);
+  const [state, setState] = useState(null);
+  const [error, setErrorMsg] = useState("");
+  const [raiseAmt, setRaiseAmt] = useState(0);
+  const pollRef = useRef(null);
+  const savingRef = useRef(false);
+  const processedHandRef = useRef({ code: null, hand: null });
+
+  // connect to Firebase: anonymous sign-in + Firestore
+  useEffect(() => {
+    let stop = false;
+    (async () => {
+      let fs = null, uidVal = null;
+      try {
+        const cfg = window.FIREBASE_CONFIG;
+        if (window.firebase && cfg && cfg.apiKey && !String(cfg.apiKey).startsWith("PASTE")) {
+          if (!firebase.apps.length) firebase.initializeApp(cfg);
+          const cred = await firebase.auth().signInAnonymously();
+          uidVal = cred.user.uid;
+          fs = firebase.firestore();
+        } else {
+          console.warn("Firebase is not configured - running in local-only mode.");
+        }
+      } catch (e) { console.error("Firebase init failed", e); fs = null; uidVal = null; }
+      if (!stop) setCloud({ ready: true, db: fs, userApi: null, uid: uidVal });
+    })();
+    return () => { stop = true; };
+  }, []);
+
+  useEffect(() => {
+    if (!cloud.ready) return;
+    (async () => {
+      const p = await loadProfile(backend, myId);
+      if (p) {
+        let next = applyWeeklyBonus(p);
+        if (next.bonusJustClaimed) { setBonusToast(true); setTimeout(() => setBonusToast(false), 4000); }
+        next = applyDailyLogin(next);
+        if (next.dailyJustClaimed) {
+          setDailyToast({ amount: next.dailyRewardAmount, day: next.dailyStreakDay });
+          setTimeout(() => setDailyToast(null), 5000);
+        }
+        await saveProfile(backend, myId, next);
+        setProfile(next);
+      } else if (cloud.userApi) {
+        try {
+          const ps = await cloud.userApi.profiles([myId]);
+          setSuggestedName((ps && ps[myId] && ps[myId].name) || "");
+        } catch {}
+      }
+      setProfileLoading(false);
+    })();
+  }, [cloud.ready, myId]);
+
+  const persist = useCallback(async (newState) => {
+    setState(newState);
+    savingRef.current = true;
+    await saveTable(backend, newState);
+    savingRef.current = false;
+  }, [backend]);
+
+  useEffect(() => {
+    if (view !== "table" || !state?.code) return;
+    pollRef.current = setInterval(async () => {
+      if (savingRef.current) return;
+      const fresh = await loadTable(backend, state.code);
+      if (fresh) setState(fresh);
+    }, POLL_MS);
+    return () => clearInterval(pollRef.current);
+  }, [view, state?.code, backend]);
+
+  // bots act on their own turn
+  useEffect(() => {
+    if (view !== "table" || !state?.isBotTable) return;
+    if (!["preflop", "flop", "turn", "river"].includes(state.phase)) return;
+    if (!state.currentTurn) return;
+    const actor = state.players.find((p) => p.id === state.currentTurn);
+    if (!actor || !actor.isBot) return;
+    const timer = setTimeout(async () => {
+      const fresh = (await loadTable(backend, state.code)) || state;
+      if (fresh.currentTurn !== actor.id) return;
+      const botPlayer = fresh.players.find((p) => p.id === actor.id);
+      if (!botPlayer || !canAct(botPlayer)) return;
+      const [action, amount] = botDecision(fresh, botPlayer);
+      const next = applyAction(fresh, botPlayer.id, action, amount);
+      await persist(next);
+    }, 700 + Math.random() * 600);
+    return () => clearTimeout(timer);
+  }, [view, state?.code, state?.currentTurn, state?.phase, state?.isBotTable]);
+
+  // presence heartbeat while in the lobby
+  useEffect(() => {
+    if (view !== "landing" || !profile) return;
+    heartbeat(backend, myId, profile.name);
+    const iv = setInterval(() => heartbeat(backend, myId, profile.name), 20000);
+    return () => clearInterval(iv);
+  }, [view, profile?.name, myId, backend]);
+
+  useEffect(() => {
+    if (tab !== "online" || view !== "landing") return;
+    let stop = false;
+    async function refresh() { const list = await loadPresence(backend); if (!stop) setOnlineList(list); }
+    refresh();
+    const iv = setInterval(refresh, 5000);
+    return () => { stop = true; clearInterval(iv); };
+  }, [tab, view, backend]);
+
+  async function refreshPublicTables() {
+    setPublicLoading(true);
+    const list = await loadPublicTables(backend);
+    setPublicTables(list);
+    setPublicLoading(false);
+  }
+  useEffect(() => {
+    if (tab !== "public" && tab !== "online") return;
+    if (view !== "landing") return;
+    refreshPublicTables();
+  }, [tab, view, backend]);
+
+  // track my own wins / streak / xp / quests whenever a hand resolves
+  useEffect(() => {
+    if (!state?.results || !state.code) return;
+    const key = `${state.code}:${state.handNumber}`;
+    if (processedHandRef.current.key === key) return;
+    processedHandRef.current.key = key;
+    const mePlayer = state.players.find((p) => p.id === myId);
+    const wasDealtIn = mePlayer && mePlayer.cards && mePlayer.cards.length > 0;
+    if (!wasDealtIn || !profile) return;
+    const won = state.results.winners.some((w) => w.id === myId);
+    setProfile((prev) => {
+      if (!prev) return prev;
+      const weekly = prev.weekly || { handsPlayed: 0, wins: 0, bestStreak: 0 };
+      const newStreak = won ? prev.streak + 1 : 0;
+      let next = {
+        ...prev,
+        wins: won ? prev.wins + 1 : prev.wins,
+        streak: newStreak,
+        bestStreak: Math.max(prev.bestStreak, newStreak),
+        weekly: {
+          handsPlayed: weekly.handsPlayed + 1,
+          wins: won ? weekly.wins + 1 : weekly.wins,
+          bestStreak: Math.max(weekly.bestStreak, newStreak),
+        },
+      };
+      next = addXp(next, won ? 60 : 15);
+      next = refreshQuestProgress(next);
+      if (next.questRewardToast > 0) { setQuestToast(next.questRewardToast); setTimeout(() => setQuestToast(0), 4000); }
+      saveProfile(backend, myId, next);
+      return next;
+    });
+  }, [state?.results, state?.handNumber, state?.code, myId, profile, backend]);
+
+  async function updateProfile(next) { setProfile(next); await saveProfile(backend, myId, next); }
+
+  async function handleCreate(forcePublic) {
+    const stake = Math.min(buyIn, profile.chips);
+    if (stake < 100) { setErrorMsg("Buy-in must be at least $100."); return; }
+    const t = createTable(profile.name, stake);
+    t.players[0].id = myId;
+    await persist(t);
+    await updateProfile({ ...profile, chips: profile.chips - stake });
+    const pub = forcePublic ?? makePublic;
+    if (pub) await registerPublicTable(backend, t.code, profile.name, stake, profile.level || 1);
+    setView("table");
+    setErrorMsg("");
+  }
+  async function handleCreateBotTable() {
+    const stake = 1000; // practice chips — never deducted from your bank
+    const t = createTable(profile.name, stake);
+    t.players[0].id = myId;
+    t.isBotTable = true;
+    t.botStake = stake;
+    const names = [...BOT_NAMES].sort(() => Math.random() - 0.5);
+    for (let i = 0; i < botCount; i++) t.players.push(newBotPlayer(names[i], stake));
+    pushLog(t, `${botCount} bot${botCount === 1 ? "" : "s"} joined the practice table.`);
+    await persist(t);
+    setView("table");
+    setErrorMsg("");
+  }
+  async function joinByCode(rawCode) {
+    const code = rawCode.trim().toUpperCase();
+    if (!code) { setErrorMsg("Enter a table code."); return; }
+    const t = await loadTable(backend, code);
+    if (!t) { setErrorMsg("Table not found."); return; }
+    if (t.isBotTable) { setErrorMsg("That's a practice table against bots — open your own from Home."); return; }
+    if (t.players.length >= MAX_PLAYERS) { setErrorMsg("Table is full."); return; }
+    if (!["waiting", "showdown"].includes(t.phase)) { setErrorMsg("Hand in progress — try again in a moment."); return; }
+    if (t.players.some((p) => p.id === myId)) { setState(t); setView("table"); return; }
+    const stake = Math.min(buyIn, profile.chips);
+    if (stake < 100) { setErrorMsg("Buy-in must be at least $100."); return; }
+    t.players.push({ ...newPlayer(profile.name, stake), id: myId });
+    pushLog(t, `${profile.name} joined the table.`);
+    await persist(t);
+    await updateProfile({ ...profile, chips: profile.chips - stake });
+    setView("table");
+    setErrorMsg("");
+  }
+  async function handleJoin() { await joinByCode(codeInput); }
+  async function refreshAndSet(fn) {
+    const fresh = (await loadTable(backend, state.code)) || state;
+    const next = fn(fresh);
+    await persist(next);
+    return next;
+  }
+  async function handleStart() {
+    await refreshAndSet((s) => startHand(s.isBotTable ? rebuyBots(s) : s));
+  }
+  async function handleAction(action, amount) {
+    await refreshAndSet((s) => applyAction(s, myId, action, amount));
+  }
+  async function handleCashOut() {
+    const fresh = (await loadTable(backend, state.code)) || state;
+    const me2 = fresh.players.find((p) => p.id === myId);
+    const cashOut = !fresh.isBotTable && me2 ? me2.chips : 0;
+    // Leave the table view FIRST, before touching the shared table. Removing ourselves from
+    // fresh.players and then re-rendering the table (still mid-leave) would hand the seating
+    // math a player list that no longer includes us, which breaks it. Navigating away first
+    // means that render never happens.
+    setState(null);
+    setView("landing");
+    const next = removePlayer(fresh, myId);
+    await saveTable(backend, next);
+    // bot-table stakes are practice chips only — nothing to cash out or lose
+    if (!fresh.isBotTable) {
+      await updateProfile({ ...profile, chips: profile.chips + cashOut });
+    }
+  }
+  async function handleRebuy() {
+    if (state?.isBotTable) {
+      await refreshAndSet((s) => rebuyPlayer(s, myId, s.botStake || 1000));
+      return;
+    }
+    const amount = Math.min(500, profile.chips);
+    if (amount <= 0) { setErrorMsg("No chips left in your account to rebuy with."); return; }
+    await refreshAndSet((s) => rebuyPlayer(s, myId, amount));
+    await updateProfile({ ...profile, chips: profile.chips - amount });
+  }
+  async function handleBuy(amount) {
+    await updateProfile({ ...profile, chips: profile.chips + amount });
+  }
+  async function buyCosmetic(kind, id, method) {
+    const pool = kind === "table" ? TABLE_TEXTURES : CHIP_TEXTURES;
+    const item = pool.find((i) => i.id === id);
+    const ownedKey = kind === "table" ? "ownedTableTextures" : "ownedChipTextures";
+    const selectedKey = kind === "table" ? "selectedTableTexture" : "selectedChipTexture";
+    const owned = profile[ownedKey] || ["classic"];
+    if (owned.includes(id)) { await updateProfile({ ...profile, [selectedKey]: id }); return; }
+    if (method === "chips") {
+      if (profile.chips < item.priceChips) { setErrorMsg("Not enough chips for that."); return; }
+      await updateProfile({ ...profile, chips: profile.chips - item.priceChips, [ownedKey]: [...owned, id], [selectedKey]: id });
+    } else {
+      // demo purchase — no real charge, mirrors the chip-package store above
+      await updateProfile({ ...profile, [ownedKey]: [...owned, id], [selectedKey]: id });
+    }
+  }
+
+  if (!cloud.ready || profileLoading) return null;
+  if (!profile) {
+    return (
+      <NameGate
+        suggestedName={suggestedName}
+        localOnly={backend.kind !== "db"}
+        onCreated={(p) => { setProfile(p); saveProfile(backend, myId, p); }}
+      />
+    );
+  }
+
+  if (view === "landing") {
+    const TABS = [["home", "Home", Home], ["bots", "Bots", Bot], ["online", "Online", Users], ["public", "Private", Lock], ["shop", "Shop", ShoppingBag]];
+    const pageTitle = { home: "Home", bots: "Practice vs Bots", online: "Online", public: "Private tables", shop: "Chip shop" }[tab];
+    const levelInfo = levelFromXp(profile.xp || 0);
+    const myLevel = levelInfo.level;
+    const recommendedTables = [...publicTables]
+      .filter((t) => !t.table.players.some((p) => p.id === myId))
+      .sort((a, b) => Math.abs((a.hostLevel || 1) - myLevel) - Math.abs((b.hostLevel || 1) - myLevel))
+      .slice(0, 3);
+    return (
+      <div className="pk-root pk-shell" style={{ height: 620, display: "flex", flexDirection: "column", padding: 16, borderRadius: 14 }}>
+        <FontStyles />
+        {bonusToast && (
+          <div style={{ position: "absolute", top: 10, left: "50%", transform: "translateX(-50%)", background: COLORS.accent, color: COLORS.ink, padding: "6px 14px", borderRadius: 20, fontSize: 12, fontWeight: 700, zIndex: 5 }}>
+            Weekly bonus: +2,000 chips!
+          </div>
+        )}
+        {dailyToast && (
+          <div style={{ position: "absolute", top: bonusToast ? 44 : 10, left: "50%", transform: "translateX(-50%)", background: COLORS.accent, color: COLORS.ink, padding: "6px 14px", borderRadius: 20, fontSize: 12, fontWeight: 700, zIndex: 5, whiteSpace: "nowrap" }}>
+            Day {dailyToast.day} check-in: +{dailyToast.amount.toLocaleString()} chips!
+          </div>
+        )}
+
+        {/* corner brand bar */}
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16, flexShrink: 0, position: "relative" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
+            <LogoMark size={24} />
+            <div className="pk-display" style={{ fontSize: 15, fontWeight: 700, color: COLORS.accent, letterSpacing: 0.2 }}>Go Hold 'em</div>
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <button className="pk-btn" onClick={() => setShowDailyCalendar((s) => !s)}
+              style={{ position: "relative", width: 30, height: 30, borderRadius: "50%", background: "rgba(0,0,0,0.35)", border: `1px solid ${COLORS.accent}`, display: "flex", alignItems: "center", justifyContent: "center", padding: 0 }}>
+              <Calendar size={15} color={COLORS.accent} />
+              <span style={{ position: "absolute", bottom: -4, right: -4, background: COLORS.accent, color: COLORS.ink, fontSize: 9, fontWeight: 800, borderRadius: "50%", width: 15, height: 15, display: "flex", alignItems: "center", justifyContent: "center" }}>
+                {profile.dailyStreakDay || 1}
+              </span>
+            </button>
+            <Chip amount={profile.chips.toLocaleString()} color={chipColorFor(profile.selectedChipTexture)} />
+          </div>
+
+          {showDailyCalendar && (
+            <div className="pk-panel" style={{ position: "absolute", top: 38, right: 0, zIndex: 10, padding: 12, width: 240 }}>
+              <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 8, color: COLORS.accent }}>Daily check-in</div>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 6, marginBottom: 8 }}>
+                {DAILY_REWARDS.map((reward, i) => {
+                  const day = i + 1;
+                  const claimed = day <= (profile.dailyStreakDay || 1);
+                  const isToday = day === (profile.dailyStreakDay || 1);
+                  return (
+                    <div key={day} style={{
+                      display: "flex", flexDirection: "column", alignItems: "center", gap: 2, padding: "6px 2px",
+                      borderRadius: 8, background: claimed ? "rgba(201,169,97,0.16)" : "rgba(255,255,255,0.03)",
+                      border: isToday ? `1.5px solid ${COLORS.accent}` : "1px solid transparent",
+                    }}>
+                      {claimed ? <Check size={12} color={COLORS.accent} /> : <div style={{ fontSize: 9, color: COLORS.muted }}>D{day}</div>}
+                      <div style={{ fontSize: 9.5, color: claimed ? COLORS.accent : COLORS.muted }}>{reward}</div>
+                    </div>
+                  );
+                })}
+              </div>
+              <div style={{ fontSize: 10.5, color: COLORS.muted, lineHeight: 1.4 }}>
+                Come back every day to keep the streak going — miss a day and it resets to Day 1.
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* page content */}
+        <div key={tab} className="pk-page pk-scroll" style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", alignItems: "center", minHeight: 0 }}>
+          <div style={{ width: "100%", marginBottom: 16 }}>
+            <div className="pk-display" style={{ fontSize: 21, fontWeight: 700 }}>{pageTitle}</div>
+            {tab === "home" && (
+              <div style={{ fontSize: 11.5, color: COLORS.muted, marginTop: 3 }}>
+                Welcome back, {profile.name} · Lv.{levelInfo.level} · Wins <b style={{ color: COLORS.cream }}>{profile.wins || 0}</b> · Streak <b style={{ color: COLORS.cream }}>{profile.streak || 0}</b> · Best <b style={{ color: COLORS.cream }}>{profile.bestStreak || 0}</b>
+              </div>
+            )}
+            {tab === "bots" && <div style={{ fontSize: 11.5, color: COLORS.muted, marginTop: 3 }}>No bank chips at risk — hands here still count toward your streak, XP, and quests</div>}
+            {tab === "online" && <div style={{ fontSize: 11.5, color: COLORS.muted, marginTop: 3 }}>{onlineList.length} player{onlineList.length === 1 ? "" : "s"} online right now</div>}
+            {tab === "public" && <div style={{ fontSize: 11.5, color: COLORS.muted, marginTop: 3 }}>Join in one tap, or open your own</div>}
+            {tab === "shop" && <div style={{ fontSize: 11.5, color: COLORS.muted, marginTop: 3 }}>Demo only — no real charge is made</div>}
+          </div>
+
+          {tab === "home" && (
+            <div style={{ width: "100%", maxWidth: 320, display: "flex", flexDirection: "column", alignItems: "center" }}>
+              {/* level / xp */}
+              <div style={{ width: "100%", marginBottom: 14 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, color: COLORS.muted, marginBottom: 5 }}>
+                  <span>Level {levelInfo.level}</span>
+                  <span>{levelInfo.xpIntoLevel} / {levelInfo.xpForNext} XP</span>
+                </div>
+                <div style={{ width: "100%", height: 6, borderRadius: 4, background: "rgba(255,255,255,0.08)", overflow: "hidden" }}>
+                  <div style={{ width: `${Math.min(100, (levelInfo.xpIntoLevel / levelInfo.xpForNext) * 100)}%`, height: "100%", background: COLORS.accent }} />
+                </div>
+              </div>
+
+              {/* weekly quests */}
+              <div style={{ width: "100%", marginBottom: 18 }}>
+                <div style={{ fontSize: 11, color: COLORS.muted, marginBottom: 6, textTransform: "uppercase", letterSpacing: 0.5 }}>This week's quests</div>
+                <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                  {(profile.quests || []).map((q) => (
+                    <div key={q.id} className="pk-row" style={{ flexDirection: "column", alignItems: "stretch", gap: 6, opacity: q.done ? 0.6 : 1 }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12.5 }}>
+                        <span>{q.done ? "✓ " : ""}{q.desc}</span>
+                        <span style={{ color: COLORS.accent, fontWeight: 700 }}>+{q.reward}</span>
+                      </div>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                        <div style={{ flex: 1, height: 5, borderRadius: 3, background: "rgba(255,255,255,0.08)", overflow: "hidden" }}>
+                          <div style={{ width: `${Math.min(100, ((q.progress || 0) / q.target) * 100)}%`, height: "100%", background: q.done ? "#5FBF77" : COLORS.accent }} />
+                        </div>
+                        <span style={{ fontSize: 10.5, color: COLORS.muted, flexShrink: 0 }}>{q.progress || 0}/{q.target}</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div style={{ width: "100%", marginBottom: 14 }}>
+                <div style={{ fontSize: 11, color: COLORS.muted, marginBottom: 6 }}>Buy-in: ${buyIn.toLocaleString()}</div>
+                <input type="range" min={100} max={Math.max(100, Math.min(profile.chips, 10000))} step={100}
+                  value={Math.min(buyIn, profile.chips)} onChange={(e) => setBuyIn(Number(e.target.value))}
+                  style={{ width: "100%" }} />
+              </div>
+
+              <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, color: COLORS.muted, marginBottom: 14, width: "100%" }}>
+                <input type="checkbox" checked={makePublic} onChange={(e) => setMakePublic(e.target.checked)} />
+                List this table on the Private tab so friends can find and join it
+              </label>
+
+              <button className="pk-btn" onClick={() => handleCreate()} disabled={profile.chips < 100}
+                style={{ width: "100%", padding: "12px 0", background: COLORS.accent, color: COLORS.ink, fontSize: 15, marginBottom: 14 }}>
+                Open a new table
+              </button>
+
+              <div style={{ display: "flex", gap: 8, width: "100%" }}>
+                <input
+                  value={codeInput} onChange={(e) => setCodeInput(e.target.value.toUpperCase())} placeholder="Table code"
+                  maxLength={4}
+                  style={{ flex: 1, padding: "10px 12px", borderRadius: 6, border: `1px solid ${COLORS.panelBorder}`, background: COLORS.panel, color: COLORS.cream, fontSize: 15, letterSpacing: 2, textAlign: "center" }}
+                />
+                <button className="pk-btn" onClick={handleJoin} disabled={profile.chips < 100} style={{ padding: "0 18px", background: "transparent", border: `1.5px solid ${COLORS.accent}`, color: COLORS.accent }}>
+                  Join
+                </button>
+              </div>
+              {error && <div style={{ color: COLORS.red, fontSize: 13, marginTop: 14 }}>{error}</div>}
+            </div>
+          )}
+
+          {tab === "bots" && (
+            <div style={{ width: "100%", maxWidth: 320 }}>
+              <div style={{ width: "100%", background: COLORS.panel, border: `1px solid ${COLORS.panelBorder}`, borderRadius: 10, padding: 14 }}>
+                <div style={{ fontSize: 13.5, fontWeight: 700, marginBottom: 3 }}>Practice vs Bots</div>
+                <div style={{ fontSize: 11, color: COLORS.muted, marginBottom: 12, lineHeight: 1.4 }}>
+                  No bank chips at risk — bots play with practice chips. Wins still count toward your streak, XP, and quests.
+                </div>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
+                  <span style={{ fontSize: 12, color: COLORS.muted }}>Opponents</span>
+                  <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                    <button className="pk-btn" onClick={() => setBotCount((n) => Math.max(1, n - 1))}
+                      style={{ width: 26, height: 26, background: "transparent", border: `1px solid ${COLORS.panelBorder}`, color: COLORS.cream, fontSize: 15, lineHeight: 1, padding: 0 }}>−</button>
+                    <span style={{ fontSize: 14, fontWeight: 700, width: 14, textAlign: "center" }}>{botCount}</span>
+                    <button className="pk-btn" onClick={() => setBotCount((n) => Math.min(MAX_PLAYERS - 1, n + 1))}
+                      style={{ width: 26, height: 26, background: "transparent", border: `1px solid ${COLORS.panelBorder}`, color: COLORS.cream, fontSize: 15, lineHeight: 1, padding: 0 }}>+</button>
+                  </div>
+                </div>
+                <button className="pk-btn" onClick={handleCreateBotTable}
+                  style={{ width: "100%", padding: "11px 0", background: "transparent", border: `1.5px solid ${COLORS.accent}`, color: COLORS.accent, fontSize: 14 }}>
+                  Start practice table
+                </button>
+              </div>
+            </div>
+          )}
+
+          {tab === "online" && (
+            <div style={{ width: "100%" }}>
+              <button className="pk-btn" onClick={() => handleCreate(true)} disabled={profile.chips < 100}
+                style={{ width: "100%", padding: "11px 0", background: COLORS.accent, color: COLORS.ink, fontSize: 14, marginBottom: 16 }}>
+                + Create a party
+              </button>
+
+              {recommendedTables.length > 0 && (
+                <div style={{ marginBottom: 18 }}>
+                  <div style={{ fontSize: 11, color: COLORS.muted, marginBottom: 6, textTransform: "uppercase", letterSpacing: 0.5 }}>
+                    Near your level ({levelInfo.level})
+                  </div>
+                  <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                    {recommendedTables.map((t) => (
+                      <div key={t.code} className="pk-row">
+                        <div>
+                          <div style={{ fontSize: 13.5, fontWeight: 600 }}>{t.hostName}'s table <span style={{ color: COLORS.accent, fontWeight: 700 }}>Lv.{t.hostLevel || 1}</span></div>
+                          <div style={{ fontSize: 11, color: COLORS.muted }}>{t.table.players.length}/{MAX_PLAYERS} seated · ${t.stake} buy-in</div>
+                        </div>
+                        <button className="pk-btn" onClick={() => joinByCode(t.code)} disabled={profile.chips < 100}
+                          style={{ padding: "7px 16px", background: COLORS.accent, color: COLORS.ink, fontSize: 12 }}>
+                          Join
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div style={{ fontSize: 11, color: COLORS.muted, marginBottom: 6, textTransform: "uppercase", letterSpacing: 0.5 }}>Who's around</div>
+              <div className="pk-scroll" style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                {onlineList.length === 0 && <div style={{ fontSize: 12, color: COLORS.muted, textAlign: "center", padding: 20 }}>Nobody else is online right now.</div>}
+                {onlineList.map((p) => (
+                  <div key={p.id} className="pk-row">
+                    <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
+                      <div style={{ width: 7, height: 7, borderRadius: "50%", background: "#5FBF77", boxShadow: "0 0 6px #5FBF7799" }} />
+                      <div style={{ fontSize: 13.5 }}>{p.name}{p.id === myId ? " (you)" : ""}</div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {tab === "public" && (
+            <div style={{ width: "100%" }}>
+              <div style={{ display: "flex", gap: 8, marginBottom: 14 }}>
+                <button className="pk-btn" onClick={() => handleCreate(true)} disabled={profile.chips < 100}
+                  style={{ flex: 1, padding: "11px 0", background: COLORS.accent, color: COLORS.ink, fontSize: 14 }}>
+                  + Create a party
+                </button>
+                <button className="pk-btn" onClick={refreshPublicTables}
+                  style={{ padding: "0 14px", background: "transparent", border: `1px solid ${COLORS.panelBorder}`, color: COLORS.muted, fontSize: 12 }}>
+                  {publicLoading ? "…" : "Refresh"}
+                </button>
+              </div>
+              <div className="pk-scroll" style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                {publicTables.length === 0 && <div style={{ fontSize: 12, color: COLORS.muted, textAlign: "center", padding: 20 }}>No private tables open right now.</div>}
+                {publicTables.map((t) => (
+                  <div key={t.code} className="pk-row">
+                    <div>
+                      <div style={{ fontSize: 13.5, fontWeight: 600 }}>{t.hostName}'s table</div>
+                      <div style={{ fontSize: 11, color: COLORS.muted }}>{t.table.players.length}/{MAX_PLAYERS} seated · ${t.stake} buy-in</div>
+                    </div>
+                    <button className="pk-btn" onClick={() => joinByCode(t.code)} disabled={profile.chips < 100}
+                      style={{ padding: "7px 16px", background: COLORS.accent, color: COLORS.ink, fontSize: 12 }}>
+                      Join
+                    </button>
+                  </div>
+                ))}
+              </div>
+              {error && <div style={{ color: COLORS.red, fontSize: 13, marginTop: 14, textAlign: "center" }}>{error}</div>}
+            </div>
+          )}
+
+          {tab === "shop" && (
+            <div style={{ width: "100%" }}>
+              <div className="pk-scroll" style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 22 }}>
+                {CHIP_PACKAGES.map((pkg) => (
+                  <button key={pkg.amount} className="pk-btn pk-row" onClick={() => handleBuy(pkg.amount)}
+                    style={{ width: "100%", color: COLORS.cream, fontFamily: "inherit", fontSize: 13.5 }}>
+                    <span>{pkg.amount.toLocaleString()} chips</span>
+                    <span style={{ color: COLORS.accent, fontWeight: 700, fontSize: 13.5 }}>{pkg.price}</span>
+                  </button>
+                ))}
+              </div>
+
+              <div style={{ fontSize: 11, color: COLORS.muted, marginBottom: 8, textTransform: "uppercase", letterSpacing: 0.5 }}>Table designs</div>
+              <div className="pk-scroll" style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 22 }}>
+                {TABLE_TEXTURES.map((t) => {
+                  const owned = (profile.ownedTableTextures || ["classic"]).includes(t.id);
+                  const selected = (profile.selectedTableTexture || "classic") === t.id;
+                  return (
+                    <div key={t.id} className="pk-row">
+                      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                        <div style={{ width: 26, height: 20, borderRadius: 5, background: tableFelt(t.id), border: "1px solid rgba(0,0,0,0.4)", flexShrink: 0 }} />
+                        <div style={{ fontSize: 13 }}>{t.name}</div>
+                      </div>
+                      {owned ? (
+                        <button className="pk-btn" onClick={() => buyCosmetic("table", t.id, "chips")}
+                          disabled={selected}
+                          style={{ padding: "6px 12px", fontSize: 11.5, background: selected ? COLORS.accent : "transparent", color: selected ? COLORS.ink : COLORS.accent, border: selected ? "none" : `1px solid ${COLORS.accent}` }}>
+                          {selected ? "Equipped" : "Equip"}
+                        </button>
+                      ) : (
+                        <div style={{ display: "flex", gap: 6 }}>
+                          <button className="pk-btn" onClick={() => buyCosmetic("table", t.id, "money")}
+                            style={{ padding: "6px 10px", fontSize: 11, background: COLORS.accent, color: COLORS.ink }}>
+                            {t.priceMoney}
+                          </button>
+                          <button className="pk-btn" onClick={() => buyCosmetic("table", t.id, "chips")}
+                            disabled={profile.chips < t.priceChips}
+                            style={{ padding: "6px 10px", fontSize: 11, background: "transparent", border: `1px solid ${COLORS.panelBorder}`, color: COLORS.muted }}>
+                            {t.priceChips.toLocaleString()}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div style={{ fontSize: 11, color: COLORS.muted, marginBottom: 8, textTransform: "uppercase", letterSpacing: 0.5 }}>Chip designs</div>
+              <div className="pk-scroll" style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                {CHIP_TEXTURES.map((c) => {
+                  const owned = (profile.ownedChipTextures || ["classic"]).includes(c.id);
+                  const selected = (profile.selectedChipTexture || "classic") === c.id;
+                  return (
+                    <div key={c.id} className="pk-row">
+                      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                        <ChipIcon color={c.color} size={20} />
+                        <div style={{ fontSize: 13 }}>{c.name}</div>
+                      </div>
+                      {owned ? (
+                        <button className="pk-btn" onClick={() => buyCosmetic("chip", c.id, "chips")}
+                          disabled={selected}
+                          style={{ padding: "6px 12px", fontSize: 11.5, background: selected ? COLORS.accent : "transparent", color: selected ? COLORS.ink : COLORS.accent, border: selected ? "none" : `1px solid ${COLORS.accent}` }}>
+                          {selected ? "Equipped" : "Equip"}
+                        </button>
+                      ) : (
+                        <div style={{ display: "flex", gap: 6 }}>
+                          <button className="pk-btn" onClick={() => buyCosmetic("chip", c.id, "money")}
+                            style={{ padding: "6px 10px", fontSize: 11, background: COLORS.accent, color: COLORS.ink }}>
+                            {c.priceMoney}
+                          </button>
+                          <button className="pk-btn" onClick={() => buyCosmetic("chip", c.id, "chips")}
+                            disabled={profile.chips < c.priceChips}
+                            style={{ padding: "6px 10px", fontSize: 11, background: "transparent", border: `1px solid ${COLORS.panelBorder}`, color: COLORS.muted }}>
+                            {c.priceChips.toLocaleString()}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+              {error && <div style={{ color: COLORS.red, fontSize: 13, marginTop: 14, textAlign: "center" }}>{error}</div>}
+            </div>
+          )}
+        </div>
+
+        {/* bottom tab bar */}
+        <div className="pk-panel" style={{ display: "flex", gap: 3, padding: 4, marginTop: 12, flexShrink: 0 }}>
+          {TABS.map(([key, label, Icon]) => (
+            <button key={key} className="pk-btn" onClick={() => setTab(key)}
+              style={{
+                flex: 1, padding: "9px 0", fontSize: 11.5, background: tab === key ? COLORS.accent : "transparent",
+                color: tab === key ? COLORS.ink : COLORS.muted,
+                display: "flex", flexDirection: "column", alignItems: "center", gap: 3,
+              }}>
+              <Icon size={16} strokeWidth={2} />
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  if (!state || state.players.length === 0) return null;
+
+  const me = state.players.find((p) => p.id === myId);
+  const myIdxRaw = state.players.findIndex((p) => p.id === myId);
+  const myIdx = myIdxRaw < 0 ? 0 : myIdxRaw; // not seated (e.g. mid-leave) — fall back instead of a negative index
+  const n = state.players.length;
+  const order = [];
+  for (let i = 0; i < n; i++) order.push(state.players[(myIdx + i) % n]);
+  const positions = seatPositions(n);
+  const isMyTurn = state.currentTurn === myId && me && !me.folded;
+  const inProgress = ["preflop", "flop", "turn", "river"].includes(state.phase);
+  const toCall = me ? state.currentBet - me.bet : 0;
+  const pot = potTotal(state) + (state.results && !inProgress ? 0 : 0);
+
+  return (
+    <div className="pk-root pk-shell" style={{ borderRadius: 14, padding: 14, minHeight: 680, display: "flex", flexDirection: "column", gap: 10 }}>
+      <FontStyles />
+      {/* header */}
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <LogoMark size={20} />
+          <div>
+            <div className="pk-display" style={{ fontSize: 14, fontWeight: 700, color: COLORS.accent }}>Go Hold 'em{state.isBotTable ? " · Practice" : ""}</div>
+            <div style={{ fontSize: 10.5, color: COLORS.muted }}>
+              {state.isBotTable ? "Practice table · no bank chips at risk" : `Table ${state.code}`} · Hand #{state.handNumber} · Bank ${profile.chips.toLocaleString()}
+            </div>
+          </div>
+        </div>
+        <div style={{ textAlign: "right" }}>
+          <div style={{ fontSize: 11, color: COLORS.muted, textTransform: "capitalize" }}>{state.phase}</div>
+          <div className="pk-display" style={{ fontSize: 18, fontWeight: 700 }}>${potTotal(state)}</div>
+        </div>
+      </div>
+
+      {/* table — fixed pixel height throughout this block on purpose: the seats and community
+          cards are all position:absolute, so this box has no normal-flow content of its own to
+          size itself by. A flex-grow / percentage-height chain can collapse in that situation;
+          hard-coded numbers can't. */}
+      <div style={{
+        position: "relative", width: "100%", height: 480, borderRadius: "50% / 40%",
+        background: COLORS.rail, padding: 18, boxShadow: "inset 0 0 0 2px rgba(0,0,0,0.3)",
+      }}>
+        <div style={{ position: "relative", width: "100%", height: 480 - 36, borderRadius: "50% / 40%", background: tableFelt(profile.selectedTableTexture), boxShadow: `inset 0 0 40px rgba(0,0,0,0.5), inset 0 0 0 3px ${COLORS.railInner}` }}>
+          {/* community cards, dead centre, always on top of the seats */}
+          <div style={{ position: "absolute", top: "50%", left: "50%", transform: "translate(-50%,-50%)", display: "flex", flexDirection: "column", alignItems: "center", gap: 8, zIndex: 2 }}>
+            <div style={{ display: "flex", gap: n >= 6 ? 4 : 5 }}>
+              {[0, 1, 2, 3, 4].map((i) => (
+                <Card key={i} card={state.community[i]} hidden={!state.community[i]} size={n >= 6 ? "sm" : "md"} />
+              ))}
+            </div>
+          </div>
+
+          {order.map((p, i) => (
+            <PlayerPod
+              key={p.id} player={p} isMe={p.id === myId} isTurn={state.currentTurn === p.id}
+              isDealer={state.players[state.dealerIndex]?.id === p.id}
+              pos={positions[i]} showdown={state.phase === "showdown"}
+              chipColor={chipColorFor(profile.selectedChipTexture)}
+              compact={n >= 6}
+            />
+          ))}
+        </div>
+      </div>
+
+      {/* results banner */}
+      {state.results && (
+        <div style={{ background: COLORS.panel, border: `1px solid ${COLORS.accent}`, borderRadius: 10, padding: "8px 12px", fontSize: 13 }}>
+          {state.results.winners.map((w) => (
+            <div key={w.id}>{w.name} wins ${w.amount}{w.hand ? ` — ${w.hand}` : ""}</div>
+          ))}
+          {questToast > 0 && <div style={{ color: COLORS.accent, fontWeight: 700, marginTop: 4 }}>Quest complete: +{questToast} chips!</div>}
+        </div>
+      )}
+
+      {/* controls */}
+      {state.phase === "waiting" || state.phase === "showdown" ? (
+        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          <button className="pk-btn" onClick={handleStart} disabled={state.players.filter((p) => p.chips > 0).length < 2}
+            style={{ padding: "13px 0", background: COLORS.accent, color: COLORS.ink, fontSize: 15 }}>
+            {state.phase === "waiting" ? "Deal first hand" : "Deal next hand"}
+          </button>
+          <div style={{ display: "flex", gap: 8 }}>
+            {me?.sittingOut && (
+              <button className="pk-btn" onClick={handleRebuy} disabled={profile.chips <= 0}
+                style={{ flex: 1, padding: "10px 0", background: "transparent", border: `1.5px solid ${COLORS.accent}`, color: COLORS.accent, fontSize: 13 }}>
+                Rebuy $500 from bank
+              </button>
+            )}
+            <button className="pk-btn" onClick={handleCashOut}
+              style={{ flex: 1, padding: "10px 0", background: "transparent", border: `1.5px solid ${COLORS.muted}`, color: COLORS.muted, fontSize: 13 }}>
+              Cash out to bank &amp; leave
+            </button>
+          </div>
+        </div>
+      ) : isMyTurn ? (
+        <div style={{ background: COLORS.panel, border: `1px solid ${COLORS.panelBorder}`, borderRadius: 10, padding: 12, display: "flex", flexDirection: "column", gap: 10 }}>
+          <div style={{ display: "flex", gap: 8 }}>
+            <button className="pk-btn" onClick={() => handleAction("fold")} style={{ flex: 1, padding: "12px 0", background: "transparent", border: `1.5px solid ${COLORS.red}`, color: COLORS.red }}>Fold</button>
+            {toCall <= 0 ? (
+              <button className="pk-btn" onClick={() => handleAction("check")} style={{ flex: 1, padding: "12px 0", background: "transparent", border: `1.5px solid ${COLORS.cream}`, color: COLORS.cream }}>Check</button>
+            ) : (
+              <button className="pk-btn" onClick={() => handleAction("call")} style={{ flex: 1, padding: "12px 0", background: "transparent", border: `1.5px solid ${COLORS.cream}`, color: COLORS.cream }}>Call ${Math.min(toCall, me.chips)}</button>
+            )}
+            <button className="pk-btn" onClick={() => handleAction("allin")} style={{ flex: 1, padding: "12px 0", background: COLORS.red, color: COLORS.cream }}>All in</button>
+          </div>
+          <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+            <input
+              type="range" min={Math.min(state.currentBet + state.minRaise, me.bet + me.chips)} max={me.bet + me.chips}
+              value={Math.min(Math.max(raiseAmt || state.currentBet + state.minRaise, state.currentBet + state.minRaise), me.bet + me.chips)}
+              onChange={(e) => setRaiseAmt(Number(e.target.value))}
+              style={{ flex: 1 }}
+            />
+            <div className="pk-display" style={{ width: 56, textAlign: "right", fontWeight: 700 }}>
+              ${Math.min(Math.max(raiseAmt || state.currentBet + state.minRaise, state.currentBet + state.minRaise), me.bet + me.chips)}
+            </div>
+          </div>
+          <button className="pk-btn"
+            onClick={() => handleAction(state.currentBet === 0 ? "bet" : "raise", Math.min(Math.max(raiseAmt || state.currentBet + state.minRaise, state.currentBet + state.minRaise), me.bet + me.chips))}
+            style={{ padding: "12px 0", background: "transparent", border: `1.5px solid ${COLORS.accent}`, color: COLORS.accent }}>
+            {state.currentBet === 0 ? "Bet" : "Raise to"} ${Math.min(Math.max(raiseAmt || state.currentBet + state.minRaise, state.currentBet + state.minRaise), me.bet + me.chips)}
+          </button>
+        </div>
+      ) : (
+        <div style={{ textAlign: "center", fontSize: 13, color: COLORS.muted, padding: "10px 0" }}>
+          {inProgress ? `Waiting on ${state.players.find((p) => p.id === state.currentTurn)?.name || "..."}` : "Waiting for players"}
+        </div>
+      )}
+
+      {/* log */}
+      <div className="pk-scroll" style={{ maxHeight: 84, overflowY: "auto", fontSize: 11.5, color: COLORS.muted, background: "rgba(0,0,0,0.2)", borderRadius: 10, padding: "6px 10px", lineHeight: 1.6 }}>
+        {state.log.slice(-8).map((l, i) => <div key={i}>{l}</div>)}
+      </div>
+
+      <div style={{ textAlign: "center", fontSize: 10.5, color: COLORS.muted }}>
+        Share code <b style={{ color: COLORS.accent }}>{state.code}</b> so others can join from their own phones.
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<PokerApp />);
+</script>
+<script>
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
+}
+</script>
+</body>
+</html>

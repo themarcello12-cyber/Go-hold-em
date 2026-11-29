@@ -561,6 +561,8 @@ async function saveTable(backend, state) {
 }
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+const WEEKLY_BONUS = 500;
+const STARTER_CHIPS = 1000;
 async function loadProfile(backend, uid) {
   return (await backend.getDoc(`data/users/${uid}/profile`)) || null;
 }
@@ -574,7 +576,7 @@ function applyWeeklyBonus(profile) {
   if (now - last >= WEEK_MS || needsQuests) {
     return {
       ...profile,
-      chips: now - last >= WEEK_MS ? profile.chips + 2000 : profile.chips,
+      chips: now - last >= WEEK_MS ? profile.chips + WEEKLY_BONUS : profile.chips,
       lastWeeklyClaim: new Date(now).toISOString(),
       bonusJustClaimed: now - last >= WEEK_MS,
       weekly: { handsPlayed: 0, wins: 0, bestStreak: 0 },
@@ -599,15 +601,15 @@ function addXp(profile, amount) {
 
 /* ---- Weekly quests ---- */
 const QUEST_POOL = [
-  { id: "win2", desc: "Win 2 hands", metric: "wins", target: 2, reward: 800 },
-  { id: "win3", desc: "Win 3 hands", metric: "wins", target: 3, reward: 1200 },
-  { id: "win5", desc: "Win 5 hands", metric: "wins", target: 5, reward: 2000 },
-  { id: "streak2", desc: "Reach a 2-hand win streak", metric: "bestStreak", target: 2, reward: 1000 },
-  { id: "streak3", desc: "Reach a 3-hand win streak", metric: "bestStreak", target: 3, reward: 1600 },
-  { id: "streak4", desc: "Reach a 4-hand win streak", metric: "bestStreak", target: 4, reward: 2400 },
-  { id: "play5", desc: "Play 5 hands", metric: "handsPlayed", target: 5, reward: 600 },
-  { id: "play10", desc: "Play 10 hands", metric: "handsPlayed", target: 10, reward: 1200 },
-  { id: "play20", desc: "Play 20 hands", metric: "handsPlayed", target: 20, reward: 2200 },
+  { id: "win2", desc: "Win 2 hands", metric: "wins", target: 2, reward: 250 },
+  { id: "win3", desc: "Win 3 hands", metric: "wins", target: 3, reward: 400 },
+  { id: "win5", desc: "Win 5 hands", metric: "wins", target: 5, reward: 700 },
+  { id: "streak2", desc: "Reach a 2-hand win streak", metric: "bestStreak", target: 2, reward: 300 },
+  { id: "streak3", desc: "Reach a 3-hand win streak", metric: "bestStreak", target: 3, reward: 500 },
+  { id: "streak4", desc: "Reach a 4-hand win streak", metric: "bestStreak", target: 4, reward: 800 },
+  { id: "play5", desc: "Play 5 hands", metric: "handsPlayed", target: 5, reward: 200 },
+  { id: "play10", desc: "Play 10 hands", metric: "handsPlayed", target: 10, reward: 400 },
+  { id: "play20", desc: "Play 20 hands", metric: "handsPlayed", target: 20, reward: 700 },
 ];
 function pickWeeklyQuests() {
   const shuffled = [...QUEST_POOL].sort(() => Math.random() - 0.5);
@@ -626,7 +628,7 @@ function refreshQuestProgress(profile) {
 }
 
 /* ---- Daily login streak (resets to Day 1 if a calendar day is missed) ---- */
-const DAILY_REWARDS = [200, 300, 400, 600, 800, 1000, 2000];
+const DAILY_REWARDS = [50, 75, 100, 150, 200, 300, 500];
 function dateStr(d) { return d.toISOString().slice(0, 10); }
 function applyDailyLogin(profile) {
   const today = dateStr(new Date());
@@ -641,12 +643,12 @@ function applyDailyLogin(profile) {
   };
 }
 const CHIP_PACKAGES = [
-  { amount: 1000, price: "$0.99" },
-  { amount: 3000, price: "$1.99" },
-  { amount: 7500, price: "$3.99" },
-  { amount: 20000, price: "$7.99" },
-  { amount: 50000, price: "$14.99" },
-  { amount: 150000, price: "$29.99" },
+  { amount: 500, price: "$0.99" },
+  { amount: 1200, price: "$1.99" },
+  { amount: 3000, price: "$3.99" },
+  { amount: 8000, price: "$7.99" },
+  { amount: 20000, price: "$14.99" },
+  { amount: 55000, price: "$29.99" },
 ];
 
 /* ---- Cosmetics: table felts & chip designs (buyable with $ or chips; $ is the cheaper route) ---- */
@@ -708,23 +710,27 @@ async function loadPresence(backend) {
 }
 
 /* ---- Public table index ---- */
-async function registerPublicTable(backend, code, hostName, stake, hostLevel) {
+async function registerPublicTable(backend, code, hostName, stake, hostLevel, hostUid, visibility) {
   try {
     const doc = (await backend.getDoc("lobby/index")) || {};
     const list = Array.isArray(doc.tables) ? doc.tables : [];
     const filtered = list.filter((t) => t.code !== code && Date.now() - t.createdAt < 6 * 60 * 60 * 1000);
-    filtered.push({ code, hostName, stake, hostLevel: hostLevel || 1, createdAt: Date.now() });
+    filtered.push({ code, hostName, stake, hostLevel: hostLevel || 1, hostUid: hostUid || null, visibility: visibility || "public", createdAt: Date.now() });
     await backend.setDoc("lobby/index", { tables: filtered });
   } catch {}
 }
-async function loadPublicTables(backend) {
+async function loadPublicTables(backend, myId, friendIds) {
   try {
     const doc = (await backend.getDoc("lobby/index")) || {};
     const list = Array.isArray(doc.tables) ? doc.tables : [];
     const withState = await Promise.all(
       list.map(async (t) => ({ ...t, table: await loadTable(backend, t.code) }))
     );
-    return withState.filter((t) => t.table && ["waiting", "showdown"].includes(t.table.phase) && t.table.players.length < MAX_PLAYERS);
+    return withState.filter((t) => {
+      if (!t.table || !["waiting", "showdown"].includes(t.table.phase) || t.table.players.length >= MAX_PLAYERS) return false;
+      if (t.visibility === "friends") return t.hostUid === myId || (friendIds && friendIds.has(t.hostUid));
+      return true;
+    });
   } catch { return []; }
 }
 
@@ -925,7 +931,7 @@ function NameGate({ onCreated, suggestedName, localOnly, onGoogle, authMsg }) {
   function submit() {
     if (!name.trim()) { setErr("Enter a display name."); return; }
     const profile = {
-      name: name.trim(), chips: 2000, lastWeeklyClaim: new Date().toISOString(),
+      name: name.trim(), chips: STARTER_CHIPS, lastWeeklyClaim: new Date().toISOString(),
       wins: 0, streak: 0, bestStreak: 0, xp: 0, level: 1,
       weekly: { handsPlayed: 0, wins: 0, bestStreak: 0 }, quests: pickWeeklyQuests(),
       dailyStreakDay: 1, lastDailyDate: dateStr(new Date()),
@@ -945,7 +951,7 @@ function NameGate({ onCreated, suggestedName, localOnly, onGoogle, authMsg }) {
       <LogoMark size={40} />
       <div className="pk-display" style={{ fontSize: 28, fontWeight: 700, color: COLORS.accent, margin: "10px 0 4px" }}>Go Hold 'em</div>
       <div style={{ fontSize: 13, color: COLORS.muted, marginBottom: 18, textAlign: "center", maxWidth: 280 }}>
-        Pick a display name to get 2,000 starter chips, plus 2,000 free every week.
+        Pick a display name to get {STARTER_CHIPS.toLocaleString()} starter chips, plus {WEEKLY_BONUS.toLocaleString()} free every week.
       </div>
 
       <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 20, width: 280 }}>
@@ -1011,7 +1017,8 @@ function PokerApp() {
   const [showDailyCalendar, setShowDailyCalendar] = useState(false);
   const [codeInput, setCodeInput] = useState("");
   const [buyIn, setBuyIn] = useState(1000);
-  const [makePublic, setMakePublic] = useState(true);
+  const [visibility, setVisibility] = useState("friends"); // public | friends | unlisted
+  const friendIdsRef = useRef(new Set());
   const [botCount, setBotCount] = useState(3);
   const [view, setView] = useState("landing"); // landing | table
   const [tab, setTab] = useState("home"); // home | online | public | shop
@@ -1255,9 +1262,10 @@ function PokerApp() {
     return () => { stop = true; clearInterval(iv); };
   }, [tab, view, backend]);
 
+  useEffect(() => { friendIdsRef.current = new Set(friendsData.friends.map((f) => f.other)); }, [friendsData]);
   async function refreshPublicTables() {
     setPublicLoading(true);
-    const list = await loadPublicTables(backend);
+    const list = await loadPublicTables(backend, myId, friendIdsRef.current);
     setPublicTables(list);
     setPublicLoading(false);
   }
@@ -1265,7 +1273,7 @@ function PokerApp() {
     if (tab !== "public" && tab !== "online") return;
     if (view !== "landing") return;
     refreshPublicTables();
-  }, [tab, view, backend]);
+  }, [tab, view, backend, friendsData.friends.length]);
 
   // track my own wins / streak / xp / quests whenever a hand resolves
   useEffect(() => {
@@ -1302,15 +1310,17 @@ function PokerApp() {
 
   async function updateProfile(next) { setProfile(next); await saveProfile(backend, myId, next); }
 
-  async function handleCreate(forcePublic) {
+  async function handleCreate(vis) {
     const stake = Math.min(buyIn, profile.chips);
     if (stake < 100) { setErrorMsg("Buy-in must be at least $100."); return; }
     const t = createTable(profile.name, stake);
     t.players[0].id = myId;
+    const v = typeof vis === "string" ? vis : visibility;
+    t.hostUid = myId;
+    t.visibility = v;
     await persist(t);
     await updateProfile({ ...profile, chips: profile.chips - stake });
-    const pub = forcePublic ?? makePublic;
-    if (pub) await registerPublicTable(backend, t.code, profile.name, stake, profile.level || 1);
+    if (v !== "unlisted") await registerPublicTable(backend, t.code, profile.name, stake, profile.level || 1, myId, v);
     setView("table");
     setErrorMsg("");
   }
@@ -1333,6 +1343,10 @@ function PokerApp() {
     const t = await loadTable(backend, code);
     if (!t) { setErrorMsg("Table not found."); return; }
     if (t.isBotTable) { setErrorMsg("That's a practice table against bots — open your own from Home."); return; }
+    if (t.visibility === "friends" && t.hostUid && t.hostUid !== myId) {
+      const fr = await backend.getDoc(`friendships/${pairId(myId, t.hostUid)}`);
+      if (!fr || fr.status !== "accepted") { setErrorMsg("This table is for the host's friends only."); return; }
+    }
     if (t.players.length >= MAX_PLAYERS) { setErrorMsg("Table is full."); return; }
     if (!["waiting", "showdown"].includes(t.phase)) { setErrorMsg("Hand in progress — try again in a moment."); return; }
     if (t.players.some((p) => p.id === myId)) { setState(t); setView("table"); return; }
@@ -1422,7 +1436,9 @@ function PokerApp() {
     const pageTitle = { home: "Home", bots: "Practice vs Bots", online: "Online", friends: "Friends", public: "Private tables", shop: "Chip shop" }[tab];
     const levelInfo = levelFromXp(profile.xp || 0);
     const myLevel = levelInfo.level;
-    const recommendedTables = [...publicTables]
+    const openTables = publicTables.filter((t) => t.visibility !== "friends");
+    const friendTables = publicTables.filter((t) => t.visibility === "friends");
+    const recommendedTables = [...openTables]
       .filter((t) => !t.table.players.some((p) => p.id === myId))
       .sort((a, b) => Math.abs((a.hostLevel || 1) - myLevel) - Math.abs((b.hostLevel || 1) - myLevel))
       .slice(0, 3);
@@ -1431,7 +1447,7 @@ function PokerApp() {
         <FontStyles />
         {bonusToast && (
           <div style={{ position: "absolute", top: 10, left: "50%", transform: "translateX(-50%)", background: COLORS.accent, color: COLORS.ink, padding: "6px 14px", borderRadius: 20, fontSize: 12, fontWeight: 700, zIndex: 5 }}>
-            Weekly bonus: +2,000 chips!
+            Weekly bonus: +{WEEKLY_BONUS.toLocaleString()} chips!
           </div>
         )}
         {dailyToast && (
@@ -1496,7 +1512,7 @@ function PokerApp() {
             {tab === "bots" && <div style={{ fontSize: 11.5, color: COLORS.muted, marginTop: 3 }}>No bank chips at risk — hands here still count toward your streak, XP, and quests</div>}
             {tab === "online" && <div style={{ fontSize: 11.5, color: COLORS.muted, marginTop: 3 }}>{onlineList.length} player{onlineList.length === 1 ? "" : "s"} online right now</div>}
             {tab === "friends" && <div style={{ fontSize: 11.5, color: COLORS.muted, marginTop: 3 }}>{friendsData.friends.length} friend{friendsData.friends.length === 1 ? "" : "s"}</div>}
-            {tab === "public" && <div style={{ fontSize: 11.5, color: COLORS.muted, marginTop: 3 }}>Join in one tap, or open your own</div>}
+            {tab === "public" && <div style={{ fontSize: 11.5, color: COLORS.muted, marginTop: 3 }}>Only you and your friends can see these tables</div>}
             {tab === "shop" && <div style={{ fontSize: 11.5, color: COLORS.muted, marginTop: 3 }}>Demo only — no real charge is made</div>}
           </div>
 
@@ -1541,10 +1557,17 @@ function PokerApp() {
                   style={{ width: "100%" }} />
               </div>
 
-              <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, color: COLORS.muted, marginBottom: 14, width: "100%" }}>
-                <input type="checkbox" checked={makePublic} onChange={(e) => setMakePublic(e.target.checked)} />
-                List this table on the Private tab so friends can find and join it
-              </label>
+              <div style={{ width: "100%", marginBottom: 14 }}>
+                <div style={{ fontSize: 11, color: COLORS.muted, marginBottom: 6 }}>Who can see this table?</div>
+                <div style={{ display: "flex", gap: 6 }}>
+                  {[["friends", "Friends only"], ["public", "Everyone"], ["unlisted", "Code only"]].map(([k, lbl]) => (
+                    <button key={k} className="pk-btn" onClick={() => setVisibility(k)}
+                      style={{ flex: 1, padding: "8px 0", fontSize: 12, background: visibility === k ? COLORS.accent : "transparent", color: visibility === k ? COLORS.ink : COLORS.muted, border: `1px solid ${visibility === k ? COLORS.accent : COLORS.panelBorder}` }}>
+                      {lbl}
+                    </button>
+                  ))}
+                </div>
+              </div>
 
               <button className="pk-btn" onClick={() => handleCreate()} disabled={profile.chips < 100}
                 style={{ width: "100%", padding: "12px 0", background: COLORS.accent, color: COLORS.ink, fontSize: 15, marginBottom: 14 }}>
@@ -1592,7 +1615,7 @@ function PokerApp() {
 
           {tab === "online" && (
             <div style={{ width: "100%" }}>
-              <button className="pk-btn" onClick={() => handleCreate(true)} disabled={profile.chips < 100}
+              <button className="pk-btn" onClick={() => handleCreate("public")} disabled={profile.chips < 100}
                 style={{ width: "100%", padding: "11px 0", background: COLORS.accent, color: COLORS.ink, fontSize: 14, marginBottom: 16 }}>
                 + Create a party
               </button>
@@ -1752,9 +1775,9 @@ function PokerApp() {
           {tab === "public" && (
             <div style={{ width: "100%" }}>
               <div style={{ display: "flex", gap: 8, marginBottom: 14 }}>
-                <button className="pk-btn" onClick={() => handleCreate(true)} disabled={profile.chips < 100}
+                <button className="pk-btn" onClick={() => handleCreate("friends")} disabled={profile.chips < 100}
                   style={{ flex: 1, padding: "11px 0", background: COLORS.accent, color: COLORS.ink, fontSize: 14 }}>
-                  + Create a party
+                  + Create a friends-only table
                 </button>
                 <button className="pk-btn" onClick={refreshPublicTables}
                   style={{ padding: "0 14px", background: "transparent", border: `1px solid ${COLORS.panelBorder}`, color: COLORS.muted, fontSize: 12 }}>
@@ -1762,8 +1785,8 @@ function PokerApp() {
                 </button>
               </div>
               <div className="pk-scroll" style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                {publicTables.length === 0 && <div style={{ fontSize: 12, color: COLORS.muted, textAlign: "center", padding: 20 }}>No private tables open right now.</div>}
-                {publicTables.map((t) => (
+                {friendTables.length === 0 && <div style={{ fontSize: 12, color: COLORS.muted, textAlign: "center", padding: 20 }}>None of your friends have a table open right now. Add friends in the Friends tab.</div>}
+                {friendTables.map((t) => (
                   <div key={t.code} className="pk-row">
                     <div>
                       <div style={{ fontSize: 13.5, fontWeight: 600 }}>{t.hostName}'s table</div>

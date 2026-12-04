@@ -1399,8 +1399,9 @@ function PokerApp() {
     await refreshAndSet((s) => rebuyPlayer(s, myId, amount));
     await updateProfile({ ...profile, chips: profile.chips - amount });
   }
-  async function handleBuy(amount) {
-    await updateProfile({ ...profile, chips: profile.chips + amount });
+  async function handleBuy() {
+    // Real-money purchases aren't connected yet, so chip packs can't be bought (no free chips).
+    setErrorMsg("Chip packs are coming soon — earn chips by playing for now.");
   }
   async function buyCosmetic(kind, id, method) {
     const pool = kind === "table" ? TABLE_TEXTURES : CHIP_TEXTURES;
@@ -1413,8 +1414,7 @@ function PokerApp() {
       if (profile.chips < item.priceChips) { setErrorMsg("Not enough chips for that."); return; }
       await updateProfile({ ...profile, chips: profile.chips - item.priceChips, [ownedKey]: [...owned, id], [selectedKey]: id });
     } else {
-      // demo purchase — no real charge, mirrors the chip-package store above
-      await updateProfile({ ...profile, [ownedKey]: [...owned, id], [selectedKey]: id });
+      setErrorMsg("Buying with real money is coming soon — you can unlock this with chips."); // no free unlocks
     }
   }
 
@@ -1513,7 +1513,7 @@ function PokerApp() {
             {tab === "online" && <div style={{ fontSize: 11.5, color: COLORS.muted, marginTop: 3 }}>{onlineList.length} player{onlineList.length === 1 ? "" : "s"} online right now</div>}
             {tab === "friends" && <div style={{ fontSize: 11.5, color: COLORS.muted, marginTop: 3 }}>{friendsData.friends.length} friend{friendsData.friends.length === 1 ? "" : "s"}</div>}
             {tab === "public" && <div style={{ fontSize: 11.5, color: COLORS.muted, marginTop: 3 }}>Only you and your friends can see these tables</div>}
-            {tab === "shop" && <div style={{ fontSize: 11.5, color: COLORS.muted, marginTop: 3 }}>Demo only — no real charge is made</div>}
+            {tab === "shop" && <div style={{ fontSize: 11.5, color: COLORS.muted, marginTop: 3 }}>Real-money purchases are coming soon — earn chips by playing</div>}
           </div>
 
           {tab === "home" && (
@@ -1805,12 +1805,13 @@ function PokerApp() {
 
           {tab === "shop" && (
             <div style={{ width: "100%" }}>
+              <div style={{ fontSize: 11, color: COLORS.muted, marginBottom: 8, textTransform: "uppercase", letterSpacing: 0.5 }}>Chip packs</div>
               <div className="pk-scroll" style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 22 }}>
                 {CHIP_PACKAGES.map((pkg) => (
-                  <button key={pkg.amount} className="pk-btn pk-row" onClick={() => handleBuy(pkg.amount)}
-                    style={{ width: "100%", color: COLORS.cream, fontFamily: "inherit", fontSize: 13.5 }}>
+                  <button key={pkg.amount} className="pk-btn pk-row" disabled
+                    style={{ width: "100%", color: COLORS.cream, fontFamily: "inherit", fontSize: 13.5, opacity: 0.5, cursor: "not-allowed" }}>
                     <span>{pkg.amount.toLocaleString()} chips</span>
-                    <span style={{ color: COLORS.accent, fontWeight: 700, fontSize: 13.5 }}>{pkg.price}</span>
+                    <span style={{ color: COLORS.muted, fontWeight: 600, fontSize: 12 }}>{pkg.price} · coming soon</span>
                   </button>
                 ))}
               </div>
@@ -1834,9 +1835,8 @@ function PokerApp() {
                         </button>
                       ) : (
                         <div style={{ display: "flex", gap: 6 }}>
-                          <button className="pk-btn" onClick={() => buyCosmetic("table", t.id, "money")}
-                            style={{ padding: "6px 10px", fontSize: 11, background: COLORS.accent, color: COLORS.ink }}>
-                            {t.priceMoney}
+                          <button className="pk-btn" disabled style={{ padding: "6px 10px", fontSize: 11, background: "transparent", border: `1px solid ${COLORS.panelBorder}`, color: COLORS.muted, opacity: 0.55, cursor: "not-allowed" }}>
+                            {t.priceMoney} soon
                           </button>
                           <button className="pk-btn" onClick={() => buyCosmetic("table", t.id, "chips")}
                             disabled={profile.chips < t.priceChips}
@@ -1869,9 +1869,8 @@ function PokerApp() {
                         </button>
                       ) : (
                         <div style={{ display: "flex", gap: 6 }}>
-                          <button className="pk-btn" onClick={() => buyCosmetic("chip", c.id, "money")}
-                            style={{ padding: "6px 10px", fontSize: 11, background: COLORS.accent, color: COLORS.ink }}>
-                            {c.priceMoney}
+                          <button className="pk-btn" disabled style={{ padding: "6px 10px", fontSize: 11, background: "transparent", border: `1px solid ${COLORS.panelBorder}`, color: COLORS.muted, opacity: 0.55, cursor: "not-allowed" }}>
+                            {c.priceMoney} soon
                           </button>
                           <button className="pk-btn" onClick={() => buyCosmetic("chip", c.id, "chips")}
                             disabled={profile.chips < c.priceChips}
